@@ -298,8 +298,10 @@ def test_orders_this_month_group_the_lines_of_one_order(http, seeded):
                    "properties": {"price": 10.0, **({"order_id": order} if order else {})}}
         assert http.post("/events/purchase", headers=seeded.public, params=Q, json=payload).status_code == 200
 
-    buy(items[0], "s-1", "ORD-A"); buy(items[1], "s-1", "ORD-A")
+    buy(items[0], "s-1", "ORD-A")
+    buy(items[1], "s-1", "ORD-A")
     buy(items[0], "s-2", "ORD-B")
-    buy(items[0], "s-3"); buy(items[1], "s-3")
+    buy(items[0], "s-3")
+    buy(items[1], "s-3")
     assert db.count_orders_since(seeded.client_id, start) == before + 3
     assert http.get("/analytics/plan", headers=seeded.secret).json()["usage"]["order_count"] == before + 3
