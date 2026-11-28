@@ -37,7 +37,7 @@ TEXT = {
         "- Emplacements et règles métier pilotés depuis la console ou en langage naturel avec ton assistant IA.\n"
         "- Mesure : recommandations servies, impressions, clics, santé de l'intégration ; revenu attribué avec le plan Pro.\n\n"
         "Démo : {site}/demo\n\n"
-        "Une question ? Réponds à cet email ou écris à support@likyly.com"
+        "Une question ? Réponds à cet email, écris à support@likyly.com ou passe sur le Discord : https://discord.gg/xKt6U69UU"
     ),
     "en": (
         "Your Likyly account is ready. Likyly adds AI-powered personalized recommendations to your site "
@@ -59,7 +59,7 @@ TEXT = {
         "- Placements and business rules driven from the console or in plain language with your AI assistant.\n"
         "- Measurement: recommendations served, impressions, clicks, integration health; attributed revenue on Pro.\n\n"
         "Demo: {site}/demo\n\n"
-        "A question? Reply to this email or write to support@likyly.com"
+        "A question? Reply to this email, write to support@likyly.com or join the Discord: https://discord.gg/xKt6U69UU"
     ),
 }
 
