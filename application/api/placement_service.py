@@ -120,6 +120,11 @@ def _context_dict(context) -> dict[str, Any]:
 # strategy has ranked its candidates, so asking the engine for exactly `limit` items came back
 # short whenever one of them was filtered out. Ask for more, then top up with popular items.
 _CANDIDATE_MARGIN = 3
+# One item per model collapses a shop selling one product per colour (8 colours of a bag = 8
+# candidates for 1 slot) and leaves out the models already on the page: a pool of 3 x limit
+# then holds only the left-out models, and the block was topped up with unrelated popular items
+# (dresses next to a bag). With that rule, at least this many candidates are ranked.
+_CANDIDATE_FLOOR_PER_MODEL = 60
 
 
 def _purchased(client_id: int, placement: dict[str, Any], context_dict: dict[str, Any]) -> set[int]:
@@ -219,6 +224,8 @@ def _rank_and_fill(client_id: int, placement: dict[str, Any], context_dict: dict
             "(business_rules.unknown_current_item 'popular' shows the most popular items instead)"
         ]), []
     want = min(100, limit * _CANDIDATE_MARGIN)
+    if (placement.get("business_rules") or {}).get("one_per_group"):
+        want = max(want, _CANDIDATE_FLOOR_PER_MODEL)
     result = engine.run_placement(placement, context_dict, want, client_id=client_id, blend_session=blend_session)
     # A signed-in visitor is never offered back what they already bought (business rule
     # exclude_purchased_items, on by default): content and hybrid rank by similarity and would

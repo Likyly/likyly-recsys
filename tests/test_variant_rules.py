@@ -153,3 +153,23 @@ def test_never_the_same_model_in_two_blocks_of_a_page(http, tenant):
     assert response.status_code == 200, response.text
     titles = [i["title"] for i in response.json()["items"]]
     assert titles and not {"GOYA", "IBIZA"} & set(titles)
+
+
+def test_a_small_block_still_finds_the_next_model(http, tenant):
+    """Two products asked, many colours of the models already in the cart ranked first: the
+    block still gets the next model, not popular items from elsewhere."""
+    colours = ["noir", "rouge", "bleu", "vert", "beige", "camel", "gris", "rose"]
+    for model in ("GOYA", "RANELAGH", "CASTELLANA"):
+        for colour in colours:
+            http.put(f"/items/{model.lower()}-{colour}", params=Q, headers=tenant.secret, json={"title": model, "description": "leather handbag bag", "properties": {"color": colour}})
+    http.put("/items/ibiza-beige", params=Q, headers=tenant.secret, json={"title": "IBIZA", "description": "leather handbag bag", "properties": {"color": "beige"}})
+    for i in range(6):
+        http.put(f"/items/dress-{i}", params=Q, headers=tenant.secret, json={"title": f"Dress {i}", "description": "silk evening dress"})
+    create_pdp_placement(
+        http, tenant, slug="small-bundle", strategy="content", limit=2,
+        business_rules={"one_per_group": True, "group_by": "title"},
+    )
+    context = {"current_item_id": "castellana-camel", "cart_item_ids": ["goya-camel", "ranelagh-rouge"]}
+    response = http.post("/placements/small-bundle/recommend", headers=tenant.public, json={"context": context, "limit": 2})
+    assert response.status_code == 200, response.text
+    assert response.json()["items"][0]["title"] == "IBIZA", [i["title"] for i in response.json()["items"]]
