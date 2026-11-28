@@ -206,6 +206,19 @@ def _pinned(client_id: int, placement: dict[str, Any], context_dict: dict[str, A
         current, others = _models_left_out(client_id, placement, context_dict)
         left_out = {group_of(i, group_by) for i in [current, *others] if i} - {None}
         items = [item for item in items if group_of(item, group_by) not in left_out]
+        # Two colours of one bag put forward: the first one listed shows, once.
+        by_id = {item["item_id"]: item for item in items}
+        seen: set = set()
+        kept = []
+        for item_id in ids:
+            item = by_id.get(item_id)
+            group = group_of(item, group_by) if item else None
+            if item is None or (group is not None and group in seen):
+                continue
+            if group is not None:
+                seen.add(group)
+            kept.append(item)
+        items = kept
     by_id = {item["item_id"]: item for item in items}
     pinned = []
     for item_id in ids:

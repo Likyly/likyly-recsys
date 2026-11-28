@@ -173,3 +173,17 @@ def test_a_small_block_still_finds_the_next_model(http, tenant):
     response = http.post("/placements/small-bundle/recommend", headers=tenant.public, json={"context": context, "limit": 2})
     assert response.status_code == 200, response.text
     assert response.json()["items"][0]["title"] == "IBIZA", [i["title"] for i in response.json()["items"]]
+
+
+def test_two_pinned_colours_of_one_bag_show_once(http, tenant):
+    for item_id, title, color, stock in BAGS:
+        http.put(f"/items/{item_id}", params=Q, headers=tenant.secret, json={"title": title, "properties": {"color": color, "stock": stock}})
+    create_pdp_placement(
+        http, tenant, slug="pinned-twice", strategy="popular", limit=4,
+        business_rules={"one_per_group": True, "group_by": "title", "pinned_item_ids": ["castellana-burgundy", "castellana-marron"]},
+    )
+    response = http.post("/placements/pinned-twice/recommend", headers=tenant.public, json={"context": {"current_item_id": "goya-verde"}})
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert items[0]["item_id"] == "castellana-burgundy"
+    assert [i["title"] for i in items].count("CASTELLANA") == 1
