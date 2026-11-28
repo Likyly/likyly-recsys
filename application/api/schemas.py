@@ -1257,6 +1257,14 @@ class PlacementBusinessRules(BaseModel):
         ),
         examples=[["SKU-42", "SKU-7"]],
     )
+    excluded_item_ids: List[str] = Field(
+        default_factory=list, max_length=500,
+        description=(
+            "Products this placement never shows (a gift card, a sample, a product the merchant "
+            "doesn't want pushed) - whatever the strategy ranks, pinned ones included. Up to 500."
+        ),
+        examples=[["GIFT-CARD", "SAMPLE-1"]],
+    )
     exclude_purchased_items: bool = Field(default=True, description="Never recommend an item the signed-in visitor (context.user_id) has already bought. Set it to false for products bought again and again (consumables, refills).")
     unknown_current_item: Literal["empty", "popular"] = Field(
         default="empty",

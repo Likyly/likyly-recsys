@@ -187,3 +187,21 @@ def test_two_pinned_colours_of_one_bag_show_once(http, tenant):
     items = response.json()["items"]
     assert items[0]["item_id"] == "castellana-burgundy"
     assert [i["title"] for i in items].count("CASTELLANA") == 1
+
+
+def test_excluded_products_never_show_pinned_or_not(http, tenant):
+    """business_rules.excluded_item_ids: the merchant's products this block never shows, even
+    pinned, even when the strategy ranks them first."""
+    for item_id, title, color, stock in BAGS:
+        http.put(f"/items/{item_id}", params=Q, headers=tenant.secret, json={"title": title, "properties": {"color": color, "stock": stock}})
+    create_pdp_placement(
+        http, tenant, slug="with-exclusions", strategy="popular", limit=8,
+        business_rules={"pinned_item_ids": ["ranelagh-rojo"], "excluded_item_ids": ["ranelagh-rojo", "goya-negro", "ibiza-negro"]},
+    )
+    response = http.post("/placements/with-exclusions/recommend", headers=tenant.public, json={"context": {"current_item_id": "goya-verde"}})
+    assert response.status_code == 200, response.text
+    ids = [i["item_id"] for i in response.json()["items"]]
+    assert ids and not {"ranelagh-rojo", "goya-negro", "ibiza-negro"} & set(ids), ids
+    # Stored and read back like the other rules.
+    placement = http.get("/placements/with-exclusions", headers=tenant.secret).json()
+    assert placement["business_rules"]["excluded_item_ids"] == ["ranelagh-rojo", "goya-negro", "ibiza-negro"]

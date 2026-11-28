@@ -5,7 +5,8 @@ attribute-based include/exclude rules plus a couple of behavioral ones, not a ru
 
 `filters` (attribute-based): category_in, category_not_in, in_stock_only, include_attributes,
 exclude_attributes.
-`business_rules` (behavioral): exclude_current_item (default True), exclude_cart_items.
+`business_rules` (behavioral): exclude_current_item (default True), exclude_cart_items,
+excluded_item_ids (the merchant's products this placement never shows).
 
 Variants (apply_variant_rules, after the filters): `one_per_group` shows one item per model -
 items sharing the same `group_by` property (default `group_id`; "title" groups items with the
@@ -51,6 +52,11 @@ def apply_filters(items: list[dict[str, Any]], *, placement: dict[str, Any], con
     if business_rules.get("exclude_cart_items") and context.get("cart_item_ids"):
         excluded = set(context["cart_item_ids"])
         result = [i for i in result if i["item_id"] not in excluded]
+
+    # The merchant's own list of products this placement never shows.
+    if business_rules.get("excluded_item_ids"):
+        never = {str(i) for i in business_rules["excluded_item_ids"]}
+        result = [i for i in result if str(i["item_id"]) not in never]
 
     # Already on the page (another block): never twice on one page.
     if context.get("exclude_item_ids"):
