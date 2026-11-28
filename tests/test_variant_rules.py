@@ -123,3 +123,33 @@ def test_a_pinned_bag_takes_its_model_place(http, tenant):
     titles = [i["title"] for i in response.json()["items"]]
     assert ids[0] == "castellana-burgundy"
     assert len(titles) == len(set(titles)) and "castellana-marron" not in ids
+
+
+def test_a_pinned_bag_of_the_model_shown_stays_out(http, tenant):
+    """Another colour of the product on the page is never put forward on that page, even pinned
+    (the merchant pinned both CASTELLANA colours in the similar block)."""
+    for item_id, title, color, stock in BAGS:
+        http.put(f"/items/{item_id}", params=Q, headers=tenant.secret, json={"title": title, "properties": {"color": color, "stock": stock}})
+    create_pdp_placement(
+        http, tenant, slug="pinned-self", strategy="popular", limit=4,
+        business_rules={"one_per_group": True, "group_by": "title", "pinned_item_ids": ["castellana-burgundy", "castellana-marron"]},
+    )
+    response = http.post("/placements/pinned-self/recommend", headers=tenant.public, json={"context": {"current_item_id": "castellana-marron"}})
+    assert response.status_code == 200, response.text
+    titles = [i["title"] for i in response.json()["items"]]
+    assert titles and "CASTELLANA" not in titles
+
+
+def test_never_the_same_model_in_two_blocks_of_a_page(http, tenant):
+    """exclude_item_ids (what the blocks above show) leaves out those models, not only those items:
+    IBIZA black in one block, no IBIZA in another colour in the next."""
+    for item_id, title, color, stock in BAGS:
+        http.put(f"/items/{item_id}", params=Q, headers=tenant.secret, json={"title": title, "properties": {"color": color, "stock": stock}})
+    create_pdp_placement(
+        http, tenant, slug="second-block", strategy="popular", limit=4,
+        business_rules={"one_per_group": True, "group_by": "title", "closest_color": True},
+    )
+    response = http.post("/placements/second-block/recommend", headers=tenant.public, json={"context": {"current_item_id": "goya-verde", "exclude_item_ids": ["ibiza-negro"]}})
+    assert response.status_code == 200, response.text
+    titles = [i["title"] for i in response.json()["items"]]
+    assert titles and not {"GOYA", "IBIZA"} & set(titles)

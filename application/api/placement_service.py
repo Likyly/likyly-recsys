@@ -131,6 +131,27 @@ def _purchased(client_id: int, placement: dict[str, Any], context_dict: dict[str
     return db.get_purchased_work_ids(client_id, product_type, internal) if internal is not None else set()
 
 
+def _items_of(client_id: int, product_type: str, external_ids: list[str]) -> list[dict]:
+    from recommender import present_records
+
+    if not external_ids:
+        return []
+    internal = db.resolve_internal_ids(client_id, product_type, db.KIND_ITEM, external_ids)
+    records = db.fetch_product_records(client_id, product_type, [w for w in internal.values() if w is not None])
+    return present_records(client_id, product_type, records, legacy=False, include_similar_users=False)
+
+
+def _models_left_out(client_id: int, placement: dict[str, Any], context_dict: dict[str, Any]) -> tuple[Optional[dict], list[dict]]:
+    """For one_per_group: the current item, and the items whose models stay out with it - the
+    cart's (never another colour of a bag already in the cart) and the ones other blocks of the
+    page already show (context.exclude_item_ids: never the same model in two blocks)."""
+    product_type = placement["product_type"]
+    current_id = context_dict.get("current_item_id")
+    current = next(iter(_items_of(client_id, product_type, [current_id])), None) if current_id else None
+    others = [str(i) for i in context_dict.get("cart_item_ids") or []][:50] + [str(i) for i in context_dict.get("exclude_item_ids") or []][:200]
+    return current, _items_of(client_id, product_type, others)
+
+
 def _variant_rules(client_id: int, placement: dict[str, Any], context_dict: dict[str, Any], bought: set[int]):
     """The one_per_group / closest_color step bound to this request, or None when the
     placement doesn't ask for it: it needs the current item and each model's other items."""
@@ -141,15 +162,7 @@ def _variant_rules(client_id: int, placement: dict[str, Any], context_dict: dict
         return None
     product_type = placement["product_type"]
     group_by = rules.get("group_by") or "group_id"
-    def items_of(external_ids: list[str]) -> list[dict]:
-        internal = db.resolve_internal_ids(client_id, product_type, db.KIND_ITEM, external_ids)
-        records = db.fetch_product_records(client_id, product_type, [w for w in internal.values() if w is not None])
-        return present_records(client_id, product_type, records, legacy=False, include_similar_users=False)
-
-    current_id = context_dict.get("current_item_id")
-    current = next(iter(items_of([current_id])), None) if current_id else None
-    # The cart's models are left out too: never another colour of a bag already in the cart.
-    cart = items_of([str(i) for i in context_dict.get("cart_item_ids") or []][:50])
+    current, cart = _models_left_out(client_id, placement, context_dict)
 
     def variants_for(groups: list[str]) -> dict[str, list[dict]]:
         records = [r for r in db.fetch_group_records(client_id, product_type, group_by, groups) if int(r["work_id"]) not in bought]
@@ -173,13 +186,21 @@ def _pinned(client_id: int, placement: dict[str, Any], context_dict: dict[str, A
     what the visitor bought stay out."""
     from recommender import present_records
 
-    ids = [str(i) for i in (placement.get("business_rules") or {}).get("pinned_item_ids") or []][:12]
+    rules = placement.get("business_rules") or {}
+    ids = [str(i) for i in rules.get("pinned_item_ids") or []][:12]
     if not ids:
         return []
     product_type = placement["product_type"]
     internal = db.resolve_internal_ids(client_id, product_type, db.KIND_ITEM, ids)
     records = [r for r in db.fetch_product_records(client_id, product_type, [w for w in internal.values() if w is not None]) if int(r["work_id"]) not in bought]
     items = apply_filters(present_records(client_id, product_type, records, legacy=False, include_similar_users=False), placement=placement, context=context_dict)
+    if rules.get("one_per_group"):
+        # One item per model holds for them too: never another colour of the product shown, of
+        # one in the cart or of one another block shows.
+        group_by = rules.get("group_by") or "group_id"
+        current, others = _models_left_out(client_id, placement, context_dict)
+        left_out = {group_of(i, group_by) for i in [current, *others] if i} - {None}
+        items = [item for item in items if group_of(item, group_by) not in left_out]
     by_id = {item["item_id"]: item for item in items}
     pinned = []
     for item_id in ids:

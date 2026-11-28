@@ -9,7 +9,8 @@ exclude_attributes.
 
 Variants (apply_variant_rules, after the filters): `one_per_group` shows one item per model -
 items sharing the same `group_by` property (default `group_id`; "title" groups items with the
-same title) count once, and the models of the current item and of the cart are left out. With it, `closest_color`
+same title) count once, and the models of the current item, of the cart and of the items other
+blocks of the page show (context.exclude_item_ids) are left out. With it, `closest_color`
 shows, of each model, the variant whose colour (`color_attribute`, default `color`) is closest
 to the current item's. An item without the property is its own model; without a colour on
 either side, the ranked variant stays.
