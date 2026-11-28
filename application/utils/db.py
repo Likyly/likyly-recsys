@@ -97,7 +97,7 @@ PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
         # Orders the workspace sent LIKYLY this calendar month (UTC). A soft limit: past it,
         # recommendations keep working and the console says Pro is needed - nothing is cut
         # while there is no billing.
-        "monthly_order_limit": 100,
+        "monthly_order_limit": 50,
         "index_limit": 1,
         "data_source_limit": 1,
         "manual_training_daily_limit": 1,
@@ -112,7 +112,7 @@ PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
     },
     PLAN_PRO: {
         "product_limit": 50_000,
-        "monthly_order_limit": 2_000,
+        "monthly_order_limit": 500,
         "index_limit": 5,
         "data_source_limit": 10,
         "manual_training_daily_limit": 5,

@@ -163,7 +163,7 @@ def analytics_items(
 def analytics_plan(client_id: int = Depends(require_scope(SCOPE)), api_key: Optional[str] = Security(api_key_header)):
     """The account's plan, everything it allows, and the current usage next to each capped
     quantity (orders this month, products, catalogs, data sources) - enough to show e.g.
-    "40 / 100 orders this month, Free"
+    "40 / 50 orders this month, Free"
     and which analytics this plan includes (`limits.analytics_window_days`,
     `limits.analytics_detail`). Also Free and Pro side by side (`plans`), the workspace and the
     key the call was made with (never its value) - what `/likyly-info` shows. Every plan."""

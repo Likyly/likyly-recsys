@@ -150,10 +150,10 @@ def test_plan_reports_limits_and_usage(http, seeded):
     db.set_client_plan(seeded.client_id, db.PLAN_FREE)
     body = http.get("/analytics/plan", headers=seeded.secret).json()
     assert (body["plan"], body["plan_name"]) == ("free", "Free")
-    assert body["limits"]["monthly_order_limit"] == 100 and body["limits"]["analytics_detail"] is True
+    assert body["limits"]["monthly_order_limit"] == 50 and body["limits"]["analytics_detail"] is True
     assert body["limits"]["analytics_window_days"] == 30
     assert body["usage"]["product_count"] == 8 and body["usage"]["product_limit"] == 50_000
-    assert body["usage"]["order_limit"] == 100 and body["usage"]["order_count"] >= 0
+    assert body["usage"]["order_limit"] == 50 and body["usage"]["order_count"] >= 0
     assert body["usage"]["index_count"] == 1 and body["usage"]["index_limit"] == 1
     assert body["upgrade_url"] == db.UPGRADE_URL
     # Free and Pro side by side, from the limits the API enforces.

@@ -598,7 +598,7 @@ class ClientUsageSummary(BaseModel):
     """Account-wide (not per-product_type) quota numbers for the self-service dashboard -
     separate from ModelStatus, which is inherently scoped to one product_type. Backs the
     workspace view: how many catalogs/products this account has connected/pushed, and how
-    many its plan allows - free is 100 orders a month / 1 catalog / 1 data source, Pro raises
+    many its plan allows - free is 50 orders a month / 1 catalog / 1 data source, Pro raises
     them. `order_count` is the orders sent to LIKYLY this calendar month (UTC); past
     `order_limit` nothing is cut, Pro is just needed."""
     plan: str
@@ -1627,7 +1627,7 @@ class AnalyticsKeyInfo(BaseModel):
 
 
 class AnalyticsPlanOut(BaseModel):
-    """The account's plan, what it allows and what is used - e.g. "40 / 100 orders this month, Free"."""
+    """The account's plan, what it allows and what is used - e.g. "40 / 50 orders this month, Free"."""
     plan: str = Field(description="`free`, `pro` or `unlimited`.", examples=["free"])
     plan_name: str = Field(description="Display name of the plan.", examples=["Free"])
     limits: PlanLimits = Field(description="Everything the plan allows (`null` = no cap).")
