@@ -120,9 +120,11 @@ class TestBatch:
 
 
 class TestPlanLimit:
-    def test_free_plan_caps_new_items_but_not_updates(self, http):
+    def test_free_plan_caps_new_items_but_not_updates(self, http, monkeypatch):
         tenant = make_tenant(plan=db.PLAN_FREE)
-        limit = db.get_plan_limits(db.PLAN_FREE)["product_limit"]
+        # The real guard is 50,000 products: the same logic, on a smaller number.
+        monkeypatch.setitem(db.PLAN_LIMITS[db.PLAN_FREE], "product_limit", 5)
+        limit = 5
         result = http.post("/items/import", params=Q, headers=tenant.secret, json={"items": [{"item_id": str(i), "title": "t"} for i in range(limit + 3)]}).json()
         assert (result["succeeded"], result["failed"]) == (limit, 3)
         assert "Free plan limit" in result["errors"][0]["message"]

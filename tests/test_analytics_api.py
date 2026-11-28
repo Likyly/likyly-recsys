@@ -150,14 +150,15 @@ def test_plan_reports_limits_and_usage(http, seeded):
     db.set_client_plan(seeded.client_id, db.PLAN_FREE)
     body = http.get("/analytics/plan", headers=seeded.secret).json()
     assert (body["plan"], body["plan_name"]) == ("free", "Free")
-    assert body["limits"]["product_limit"] == 50 and body["limits"]["analytics_detail"] is True
+    assert body["limits"]["monthly_order_limit"] == 100 and body["limits"]["analytics_detail"] is True
     assert body["limits"]["analytics_window_days"] == 30
-    assert body["usage"]["product_count"] == 8 and body["usage"]["product_limit"] == 50
+    assert body["usage"]["product_count"] == 8 and body["usage"]["product_limit"] == 50_000
+    assert body["usage"]["order_limit"] == 100 and body["usage"]["order_count"] >= 0
     assert body["usage"]["index_count"] == 1 and body["usage"]["index_limit"] == 1
     assert body["upgrade_url"] == db.UPGRADE_URL
     # Free and Pro side by side, from the limits the API enforces.
     assert [p["plan"] for p in body["plans"]] == ["free", "pro"]
-    assert body["plans"][1]["product_limit"] == db.PLAN_LIMITS[db.PLAN_PRO]["product_limit"]
+    assert body["plans"][1]["monthly_order_limit"] == db.PLAN_LIMITS[db.PLAN_PRO]["monthly_order_limit"]
     assert body["workspace"]["id"] and body["workspace"]["name"] and body["workspace"]["created_at"]
     assert body["key"] == {"kind": "secret", "name": None, "hint": None, "scopes": [], "created_at": None}
 
@@ -282,3 +283,23 @@ def test_one_client_never_sees_another_clients_numbers(http, pro):
     assert mine == {"purchases": 1, "revenue": 50.0}
     my_items = http.get("/analytics/items", headers=pro.secret).json()["items"]
     assert "other-1" not in {row["item_id"] for row in my_items}
+
+
+
+def test_orders_this_month_group_the_lines_of_one_order(http, seeded):
+    """monthly_order_limit counts orders, not product lines: the lines of one order_id are one
+    order, and a purchase without an order_id groups with the same visitor's lines of that minute."""
+    start = db.month_start()
+    before = db.count_orders_since(seeded.client_id, start)
+    items = [i["item_id"] for i in http.get("/items", params=Q, headers=seeded.secret).json()[:2]]
+
+    def buy(item, session, order=None):
+        payload = {"item_id": item, "session_id": session, "event_id": f"purchase_{uuid.uuid4().hex[:8]}",
+                   "properties": {"price": 10.0, **({"order_id": order} if order else {})}}
+        assert http.post("/events/purchase", headers=seeded.public, params=Q, json=payload).status_code == 200
+
+    buy(items[0], "s-1", "ORD-A"); buy(items[1], "s-1", "ORD-A")
+    buy(items[0], "s-2", "ORD-B")
+    buy(items[0], "s-3"); buy(items[1], "s-3")
+    assert db.count_orders_since(seeded.client_id, start) == before + 3
+    assert http.get("/analytics/plan", headers=seeded.secret).json()["usage"]["order_count"] == before + 3

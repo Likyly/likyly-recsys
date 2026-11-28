@@ -112,7 +112,7 @@ class BatchResult(BaseModel):
 
     model_config = ConfigDict(json_schema_extra={"examples": [{
         "received": 3, "succeeded": 2, "failed": 1,
-        "errors": [{"index": 2, "id": "SKU-OLD-9", "message": "Free plan limit reached: 50 products max"}],
+        "errors": [{"index": 2, "id": "SKU-OLD-9", "message": "Free plan limit reached: 1 catalog max"}],
     }]})
 
 
@@ -598,7 +598,9 @@ class ClientUsageSummary(BaseModel):
     """Account-wide (not per-product_type) quota numbers for the self-service dashboard -
     separate from ModelStatus, which is inherently scoped to one product_type. Backs the
     workspace view: how many catalogs/products this account has connected/pushed, and how
-    many its plan allows - free is 1 catalog / 1 data source / 50 products, Pro raises all three."""
+    many its plan allows - free is 100 orders a month / 1 catalog / 1 data source, Pro raises
+    them. `order_count` is the orders sent to LIKYLY this calendar month (UTC); past
+    `order_limit` nothing is cut, Pro is just needed."""
     plan: str
     product_count: int
     product_limit: Optional[int] = None
@@ -606,6 +608,8 @@ class ClientUsageSummary(BaseModel):
     index_limit: Optional[int] = None
     data_source_count: int
     data_source_limit: Optional[int] = None
+    order_count: int = 0
+    order_limit: Optional[int] = None
 
 
 # --- Plan upgrade request ----------------------------------------------------------------
@@ -706,7 +710,8 @@ class PlanLimits(BaseModel):
     plan: str
     index_limit: Optional[int] = None
     data_source_limit: Optional[int] = None
-    product_limit: Optional[int] = None
+    product_limit: Optional[int] = Field(default=None, description="Technical guard on the catalog size, the same on Free and Pro.")
+    monthly_order_limit: Optional[int] = Field(default=None, description="Orders per calendar month this plan is for. Soft: past it nothing is cut.")
     manual_sync_daily_limit: Optional[int] = Field(default=None, description="Catalog synchronizations per day, per data source.")
     manual_training_daily_limit: Optional[int] = Field(default=None, description="Manual model trainings per day, per index.")
     auto_retrain_daily_limit: Optional[int] = None
@@ -1622,7 +1627,7 @@ class AnalyticsKeyInfo(BaseModel):
 
 
 class AnalyticsPlanOut(BaseModel):
-    """The account's plan, what it allows and what is used - e.g. "20 / 50 products, Free"."""
+    """The account's plan, what it allows and what is used - e.g. "40 / 100 orders this month, Free"."""
     plan: str = Field(description="`free`, `pro` or `unlimited`.", examples=["free"])
     plan_name: str = Field(description="Display name of the plan.", examples=["Free"])
     limits: PlanLimits = Field(description="Everything the plan allows (`null` = no cap).")

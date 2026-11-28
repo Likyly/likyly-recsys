@@ -11,6 +11,7 @@ import { API_URL, wizardUserAgent } from "./verify.mjs";
 
 /** Every limit, in the order shown, with what it counts. `used` names the usage field when LIKYLY measures it. */
 export const LIMITS = [
+  { key: "monthly_order_limit", label: "Orders per month (this month)", used: "order_count" },
   { key: "product_limit", label: "Products in the catalog", used: "product_count" },
   { key: "index_limit", label: "Catalogs", used: "index_count" },
   { key: "data_source_limit", label: "Catalog sources (Shopify, Magento, feed...)", used: "data_source_count" },

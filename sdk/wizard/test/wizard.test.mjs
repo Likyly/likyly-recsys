@@ -1110,13 +1110,13 @@ import { formatInfo, readInfo } from "../src/info.mjs";
 /** GET /analytics/plan as LIKYLY answers it, for a plan. */
 function planApi(plan, { usage = {}, legacy = false } = {}) {
   const LIM = {
-    free: { product_limit: 50, index_limit: 1, data_source_limit: 1, manual_sync_daily_limit: 1, manual_training_daily_limit: 1, auto_retrain_daily_limit: 1, workspace_limit: 1, analytics_window_days: 7, analytics_detail: false },
-    pro: { product_limit: 500, index_limit: 5, data_source_limit: 10, manual_sync_daily_limit: 24, manual_training_daily_limit: 5, auto_retrain_daily_limit: 5, workspace_limit: 5, analytics_window_days: 90, analytics_detail: true },
+    free: { monthly_order_limit: 100, product_limit: 50000, index_limit: 1, data_source_limit: 1, manual_sync_daily_limit: 1, manual_training_daily_limit: 1, auto_retrain_daily_limit: 1, workspace_limit: 1, analytics_window_days: 30, analytics_detail: true },
+    pro: { monthly_order_limit: 2000, product_limit: 50000, index_limit: 5, data_source_limit: 10, manual_sync_daily_limit: 24, manual_training_daily_limit: 5, auto_retrain_daily_limit: 5, workspace_limit: 5, analytics_window_days: 90, analytics_detail: true },
   };
   const calls = [];
   const body = {
     plan, plan_name: plan === "pro" ? "Pro" : "Free", limits: { plan, ...LIM[plan] },
-    usage: { plan, product_count: 8, index_count: 1, data_source_count: 0, ...usage },
+    usage: { plan, order_count: 12, product_count: 8, index_count: 1, data_source_count: 0, ...usage },
     upgrade_url: "https://likyly.com/account/upgrade",
   };
   if (!legacy) Object.assign(body, {
@@ -1132,7 +1132,7 @@ function planApi(plan, { usage = {}, legacy = false } = {}) {
 }
 
 test("info, Free plan: the account, its key (never the value), Free and Pro side by side with what is used", async () => {
-  const { calls, fetchImpl } = planApi("free", { usage: { product_count: 50 } });
+  const { calls, fetchImpl } = planApi("free", { usage: { order_count: 100 } });
   const r = await readInfo({ dir: project({ ".likyly/credentials.env": "# Account: dev@example.com\n# Workspace: votre workspace\n# Console: https://www.likyly.com\nLIKYLY_DEVELOPER_KEY=lk_dev\n" }), fetchImpl });
   assert.equal(r.ok, true, r.text);
   const { report } = r;
@@ -1143,16 +1143,18 @@ test("info, Free plan: the account, its key (never the value), Free and Pro side
   assert.equal(report.key.from, ".likyly/credentials.env");
   assert.equal(report.paid, false);
   assert.deepEqual(report.plans, [{ plan: "free", name: "Free", current: true }, { plan: "pro", name: "Pro", current: false }]);
+  const orders = report.limits.find((l) => l.key === "monthly_order_limit");
+  assert.deepEqual(orders.values, { free: 100, pro: 2000 });
+  assert.equal(orders.used, 100);
+  assert.ok(report.signals.some((s) => s.level === "full" && /Orders per month \(this month\): 100 \/ 100 - all that the Free plan allows/.test(s.text)));
   const products = report.limits.find((l) => l.key === "product_limit");
-  assert.deepEqual(products.values, { free: 50, pro: 500 });
-  assert.equal(products.used, 50);
-  assert.ok(report.signals.some((s) => s.level === "full" && /Products in the catalog: 50 \/ 50 - all that the Free plan allows/.test(s.text)));
-  assert.equal(report.limits.length, 9, "every limit the API enforces");
+  assert.deepEqual(products.values, { free: 50000, pro: 50000 }, "every plan takes the whole catalog");
+  assert.equal(report.limits.length, 10, "every limit the API enforces");
   const text = formatInfo(report);
   assert.match(text, /LIKYLY · Account · Free plan \(free\)/);
   assert.match(text, /Free ◆ +Pro +Used/);
-  assert.match(text, /Performance history +7 days +90 days/);
-  assert.match(text, /Daily trend, revenue detail, top products +no +yes/);
+  assert.match(text, /Performance history +30 days +90 days/);
+  assert.match(text, /Daily trend, revenue detail, top products +yes +yes/);
   assert.match(text, /request the Pro plan at https:\/\/likyly\.com\/account\/upgrade/);
   assert.doesNotMatch(JSON.stringify(report) + text, /lk_dev(?!…)/, "the key value never appears, only its hint");
 });

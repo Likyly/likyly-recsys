@@ -79,7 +79,7 @@ DEMO_CLIENT_ID = 1
 
 # Plan names are the only vocabulary PLAN_LIMITS understands. "free" is the only plan a
 # self-service signup can reach today; "pro" is the first self-service paid step up (more
-# catalogs, more products, a real sync cadence instead of once/day) - not wired to billing
+# orders per month, more catalogs, a real sync cadence instead of once/day) - not wired to billing
 # yet, so today an admin grants it the same way as "unlimited" (PATCH /admin/clients/{id}),
 # but the limits themselves are real and enforced. "unlimited" stays reserved for the demo
 # client and pilot customers with no cap at all.
@@ -90,7 +90,14 @@ VALID_PLANS = {PLAN_FREE, PLAN_PRO, PLAN_UNLIMITED}
 
 PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
     PLAN_FREE: {
-        "product_limit": 50,
+        # Plans differ by the shop's size - its orders per month, like Wiser or LimeSpot - not by
+        # the catalog: every plan takes the whole catalog. product_limit stays only as a technical
+        # guard against a runaway import (the same on Free and Pro), never as a selling point.
+        "product_limit": 50_000,
+        # Orders the workspace sent LIKYLY this calendar month (UTC). A soft limit: past it,
+        # recommendations keep working and the console says Pro is needed - nothing is cut
+        # while there is no billing.
+        "monthly_order_limit": 100,
         "index_limit": 1,
         "data_source_limit": 1,
         "manual_training_daily_limit": 1,
@@ -104,7 +111,8 @@ PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
         "analytics_detail": True,
     },
     PLAN_PRO: {
-        "product_limit": 500,
+        "product_limit": 50_000,
+        "monthly_order_limit": 2_000,
         "index_limit": 5,
         "data_source_limit": 10,
         "manual_training_daily_limit": 5,
@@ -116,6 +124,7 @@ PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
     },
     PLAN_UNLIMITED: {
         "product_limit": None,
+        "monthly_order_limit": None,
         "index_limit": None,
         "data_source_limit": None,
         "manual_training_daily_limit": None,
@@ -1703,6 +1712,26 @@ def count_interactions_since(
         if since is not None:
             query = query.filter(InteractionModel.occurred_at >= since)
         return query.count()
+
+
+def month_start(now: Optional[datetime] = None) -> datetime:
+    """First instant of the current calendar month, UTC - where monthly_order_limit counts from."""
+    now = now or datetime.now(timezone.utc)
+    return datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+
+
+def count_orders_since(client_id: int, since: datetime) -> int:
+    """Orders this workspace sent LIKYLY since `since` - what monthly_order_limit counts. A
+    purchase event is one product line, so lines are grouped by properties.order_id (what the
+    Shopify app, the WordPress plugin and the SDKs send); a purchase without one counts with the
+    other lines of the same visitor in the same minute."""
+    sql = text(
+        "SELECT COUNT(DISTINCT COALESCE(i.properties->>'order_id', "
+        "  COALESCE(i.user_id::text, i.session_id, i.id::text) || '@' || date_trunc('minute', i.occurred_at)::text)) "
+        "FROM interactions i WHERE i.client_id = :client_id AND i.event_type = 'purchase' AND i.occurred_at >= :since"
+    )
+    with SessionLocal() as session:
+        return int(session.execute(sql, {"client_id": client_id, "since": since}).scalar() or 0)
 
 
 def count_products_for_client(client_id: int) -> int:
