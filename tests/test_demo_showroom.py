@@ -1,0 +1,118 @@
+"""The prospects' demo workspace: read-only for its account, filled with made-up traffic."""
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import jwt
+import pytest
+
+import app as app_module
+import db
+import demo_showroom
+
+
+def _token(sub: str, **claims) -> str:
+    # Shaped like a Supabase access token; the routes' own verification is stubbed below.
+    return jwt.encode({"sub": sub, **claims}, "not-the-real-key", algorithm="HS256")
+
+
+@pytest.fixture
+def accounts(monkeypatch):
+    """A read-only demo account and an ordinary one, each with a workspace."""
+    demo, regular = f"demo-{uuid.uuid4().hex[:6]}", f"user-{uuid.uuid4().hex[:6]}"
+    monkeypatch.setattr(app_module, "_decode_supabase_jwt", lambda authorization: jwt.decode(
+        authorization.split(" ", 1)[1], options={"verify_signature": False}) | {"email": "x@example.com"})
+    demo_id, _, _ = db.create_client_for_supabase_user(name=f"li_{uuid.uuid4().hex[:16]}", supabase_user_id=demo)
+    db.create_client_for_supabase_user(name=f"li_{uuid.uuid4().hex[:16]}", supabase_user_id=regular)
+    db.set_client_read_only(demo_id, True)
+    monkeypatch.setattr(app_module, "_read_only_users", (0.0, frozenset()))  # forget the cached set
+    return {
+        "demo": {"Authorization": f"Bearer {_token(demo)}"},
+        "regular": {"Authorization": f"Bearer {_token(regular)}"},
+        "demo_id": demo_id,
+    }
+
+
+def test_the_demo_account_can_read_and_sign_in(http, accounts):
+    me = http.get("/clients/me", headers=accounts["demo"])
+    assert me.status_code == 200
+    assert me.json()["read_only"] is True
+    assert http.post("/clients/me", headers=accounts["demo"]).status_code == 200
+    workspaces = http.get("/clients/me/workspaces", headers=accounts["demo"]).json()
+    assert [w["read_only"] for w in workspaces] == [True]
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("PATCH", "/clients/me", {"display_name": "Mine now"}),
+    ("POST", "/clients/me/regenerate-secret-key", None),
+    ("POST", "/clients/me/workspaces", None),
+    ("POST", "/clients/me/developer-keys", {"name": "x", "scopes": ["analytics:read"]}),
+    ("DELETE", "/clients/me/account", {"confirmation": "x@example.com"}),
+])
+def test_every_change_by_the_demo_account_is_refused(http, accounts, method, path, body):
+    response = http.request(method, path, headers={**accounts["demo"], "Accept-Language": "en"}, json=body)
+    assert response.status_code == 403
+    assert "Demo account" in response.json()["detail"]
+    assert db.get_client_self_by_id(accounts["demo_id"])["display_name"] is None
+
+
+def test_the_refusal_speaks_french_by_default(http, accounts):
+    response = http.patch("/clients/me", headers=accounts["demo"], json={"display_name": "x"})
+    assert response.status_code == 403
+    assert "Compte de démonstration" in response.json()["detail"]
+
+
+def test_an_assistant_connected_with_the_demo_account_cannot_change_anything(http, accounts):
+    oauth = {"X-API-Key": accounts["demo"]["Authorization"].split(" ", 1)[1]}
+    response = http.post("/placements", headers=oauth, json={"slug": "x", "name": "x"})
+    assert response.status_code == 403
+    assert db.get_placement(accounts["demo_id"], "x") is None
+
+
+def test_other_accounts_are_not_affected(http, accounts):
+    http.post("/clients/me", headers=accounts["regular"])
+    response = http.patch("/clients/me", headers=accounts["regular"], json={"display_name": "Acme"})
+    assert response.status_code == 200
+    assert response.json()["read_only"] is False
+
+
+def test_an_hour_of_traffic_is_deterministic_and_coherent():
+    hour = datetime(2026, 11, 28, 19, tzinfo=timezone.utc)
+    recs, events = demo_showroom.generate_hour(hour)
+    assert (recs, events) == demo_showroom.generate_hour(hour)
+    assert recs, "an evening hour has traffic"
+    rec_ids = {r["recommendation_id"] for r in recs}
+    slugs = {p[0] for p in demo_showroom.PLACEMENTS}
+    for event in events:
+        assert hour <= event["at"] < hour + timedelta(hours=1)
+        if event.get("recommendation_id"):
+            assert event["recommendation_id"] in rec_ids and event["placement"] in slugs
+    assert all(r["created_at"].hour == 19 for r in recs)
+    assert {e["type"] for e in events} >= {db.IMPRESSION, db.CLICK, db.VIEW}
+
+
+def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
+    monkeypatch.setattr(demo_showroom, "HISTORY_DAYS", 3)
+    sub = f"showroom-{uuid.uuid4().hex[:6]}"
+    client_id = demo_showroom.ensure_workspace(sub, "demo-shop@example.com")
+    assert demo_showroom.ensure_workspace(sub, "demo-shop@example.com") == client_id
+    db.set_client_plan(client_id, db.PLAN_PRO)
+    db.set_client_read_only(client_id, True)
+    demo_showroom.seed_catalog(client_id)
+    demo_showroom.seed_placements(client_id)
+    demo_showroom.seed_placements(client_id)  # again: nothing duplicated, nothing fails
+
+    now = datetime.now(timezone.utc)
+    written = demo_showroom.refresh(client_id, now=now)
+    assert written > 48
+    assert demo_showroom.refresh(client_id, now=now) == 0
+    assert demo_showroom.showroom_client_id() is not None
+
+    monkeypatch.setattr(app_module, "_decode_supabase_jwt", lambda authorization: {"sub": sub, "email": "demo-shop@example.com"})
+    headers = {"Authorization": "Bearer x"}
+    detail = http.get("/clients/me/analytics/detail", headers=headers).json()
+    assert detail["totals"]["recommendations_served"] > 100
+    assert detail["totals"]["clicks"] > 0 and detail["totals"]["revenue"] > 0
+    assert {row["placement"] for row in detail["by_placement"]} == {p[0] for p in demo_showroom.PLACEMENTS}
+    assert all(item["title"] for item in detail["top_items"])
+    usage = http.get("/clients/me/usage", headers=headers).json()
+    assert usage["product_count"] == len(demo_showroom.PRODUCTS)

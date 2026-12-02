@@ -291,6 +291,9 @@ class ClientModel(Base):
     # Debounced, not updated on every single request (see touch_client_last_used) - good
     # enough for "is this key even alive" monitoring without a DB write per API call.
     last_used_at = Column(DateTime(timezone=True), nullable=True)
+    # A demo workspace anyone may sign in to (see demo_showroom.py): the console shows it, every
+    # change made by its account is refused (app.py's read_only_workspace_middleware). Migration 0012.
+    read_only = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
 
 class ApiUsageDailyModel(Base):
@@ -1193,6 +1196,7 @@ def get_client_by_supabase_user_id(supabase_user_id: str) -> Optional[dict]:
             "has_public_key": client.public_key_hash is not None,
             "secret_key_rotated_at": client.secret_key_rotated_at,
             "public_key_rotated_at": client.public_key_rotated_at,
+            "read_only": bool(client.read_only),
         }
 
 
@@ -1300,6 +1304,7 @@ def get_client_self_by_id(client_id: int) -> Optional[dict]:
             "public_key_rotated_at": client.public_key_rotated_at,
             "created_at": client.created_at,
             "shopify_shop": (get_platform_link(client.id, "shopify") or {}).get("shop"),
+            "read_only": bool(client.read_only),
         }
 
 
@@ -1318,9 +1323,26 @@ def list_clients_by_supabase_user_id(supabase_user_id: str) -> list[dict]:
             {
                 "id": c.id, "name": c.name, "display_name": c.display_name,
                 "plan": c.plan, "is_active": c.is_active, "created_at": c.created_at,
+                "read_only": bool(c.read_only),
             }
             for c in clients
         ]
+
+
+def read_only_supabase_user_ids() -> set[str]:
+    """The accounts that own a read-only workspace (the demo): every change they make is refused."""
+    with SessionLocal() as session:
+        rows = session.query(ClientModel.supabase_user_id).filter(
+            ClientModel.read_only.is_(True), ClientModel.supabase_user_id.isnot(None),
+        ).distinct().all()
+        return {row[0] for row in rows}
+
+
+def set_client_read_only(client_id: int, read_only: bool) -> bool:
+    with SessionLocal() as session:
+        result = session.query(ClientModel).filter_by(id=client_id).update({"read_only": read_only})
+        session.commit()
+        return result > 0
 
 
 def get_client_contact_email(client_id: int) -> Optional[str]:

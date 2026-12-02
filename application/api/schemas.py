@@ -555,6 +555,7 @@ class ClientSelf(BaseModel):
     product_types: List[str] = []
     # The Shopify shop tied to this workspace by the LIKYLY app for Shopify, if any.
     shopify_shop: Optional[str] = None
+    read_only: bool = Field(default=False, description="A demo workspace: it can be viewed, nothing in it can be changed.")
 
 
 class WorkspaceSummary(BaseModel):
@@ -567,6 +568,7 @@ class WorkspaceSummary(BaseModel):
     plan: str
     is_active: bool
     created_at: datetime
+    read_only: bool = Field(default=False, description="A demo workspace: it can be viewed, nothing in it can be changed.")
 
 
 class AccountDeletion(BaseModel):

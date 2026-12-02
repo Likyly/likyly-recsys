@@ -2526,6 +2526,12 @@
             ],
             "title": "Public Key Rotated At"
           },
+          "read_only": {
+            "default": false,
+            "description": "A demo workspace: it can be viewed, nothing in it can be changed.",
+            "title": "Read Only",
+            "type": "boolean"
+          },
           "secret_key": {
             "anyOf": [
               {
@@ -8459,6 +8465,12 @@
           "plan": {
             "title": "Plan",
             "type": "string"
+          },
+          "read_only": {
+            "default": false,
+            "description": "A demo workspace: it can be viewed, nothing in it can be changed.",
+            "title": "Read Only",
+            "type": "boolean"
           }
         },
         "required": [

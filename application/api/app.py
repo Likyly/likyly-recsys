@@ -87,7 +87,7 @@ from db import (
     init_db,
     get_client_and_scope_by_api_key, ensure_client_id, DEMO_CLIENT_ID, PURCHASE, VIEW,
     list_model_versions, count_interactions_since,
-    get_client_by_supabase_user_id, get_client_self_by_id, list_clients_by_supabase_user_id,
+    get_client_by_supabase_user_id, get_client_self_by_id, list_clients_by_supabase_user_id, read_only_supabase_user_ids,
     create_client_for_supabase_user, set_client_contact_email,
     regenerate_secret_key, regenerate_public_key, revoke_secret_key, revoke_public_key,
     set_client_active, delete_client, get_client_admin_row, rename_client, set_client_display_name,
@@ -138,6 +138,7 @@ from scoped_auth import require_scope
 import scoped_auth
 import placement_service
 import retention
+import demo_showroom
 import data_source_service
 
 
@@ -2953,6 +2954,66 @@ def _record_integration_for_key(api_key: str, ident: dict) -> None:
         log_event("integration_record_failed", error=type(error).__name__)
 
 
+# Read-only workspaces (the prospects' demo account, demo_showroom.py): anyone may sign in and look
+# around, nobody may change anything. Every write made with that account's token - the console's
+# session (Authorization) or an assistant's OAuth token (X-API-Key) - is refused here, before any
+# route runs; reads, and the few POSTs that only compute an answer, go through. The token is only
+# decoded, not verified: a forged one can at worst get its own request refused, the route still
+# verifies it as usual. The set of accounts is cached briefly - one query, not one per request.
+_READ_ONLY_EXEMPT = (
+    ("POST", re.compile(r"^/clients/me$")),  # sign-in: get-or-create the workspace
+    ("PUT", re.compile(r"^/clients/me/oauth-grants/[^/]+$")),  # connecting an assistant, in read-only too
+    ("POST", re.compile(r"^/placements/[^/]+/preview$")),
+    ("POST", re.compile(r"^/data-sources/[^/]+/(test|preview|field-mapping/dry-run)$")),
+)
+_READ_ONLY_TTL_SECONDS = 60
+_read_only_users: tuple[float, frozenset[str]] = (0.0, frozenset())
+
+
+def _read_only_user_ids() -> frozenset[str]:
+    global _read_only_users
+    at, users = _read_only_users
+    if time.monotonic() - at > _READ_ONLY_TTL_SECONDS:
+        try:
+            users = frozenset(read_only_supabase_user_ids())
+        except Exception:
+            log_event("read_only_lookup_failed", level=logging.ERROR)
+        _read_only_users = (time.monotonic(), users)
+    return users
+
+
+def _token_subject(request: Request) -> Optional[str]:
+    authorization = request.headers.get("authorization") or ""
+    candidates = [authorization[7:].strip()] if authorization.lower().startswith("bearer ") else []
+    candidates.append(request.headers.get("x-api-key") or "")
+    for token in candidates:
+        if scoped_auth.looks_like_jwt(token):
+            try:
+                sub = jwt.decode(token, options={"verify_signature": False}).get("sub")
+            except jwt.PyJWTError:
+                continue
+            if isinstance(sub, str):
+                return sub
+    return None
+
+
+@app.middleware("http")
+async def read_only_workspace_middleware(request: Request, call_next):
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not any(
+        method == request.method and pattern.match(request.url.path) for method, pattern in _READ_ONLY_EXEMPT
+    ):
+        users = await run_in_threadpool(_read_only_user_ids)
+        if users and _token_subject(request) in users:
+            return JSONResponse(status_code=403, content={"detail": pick(
+                request,
+                "Compte de démonstration : les données sont fictives et rien ne peut y être modifié. "
+                "Créez votre compte gratuit sur https://www.likyly.com pour essayer avec votre catalogue.",
+                "Demo account: the data is made up and nothing can be changed. "
+                "Create your free account at https://www.likyly.com to try it with your own catalog.",
+            )})
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def record_integration_middleware(request: Request, call_next):
     response = await call_next(request)
@@ -3168,4 +3229,6 @@ if __name__ == "__main__":
     # Visitor data older than 13 months goes, once a day (retention.py). Here and not at
     # import: the tests import this module and must not purge on their own.
     retention.start_daily_purge()
+    # The prospects' demo workspace gets its hour of made-up traffic every hour (demo_showroom.py).
+    demo_showroom.start_hourly_refresh()
     uvicorn.run(app, host='0.0.0.0', port=6061)
