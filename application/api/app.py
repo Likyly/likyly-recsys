@@ -932,6 +932,7 @@ async def list_my_index_items(
     offset: int = Query(0, ge=0, description="Rows to skip."),
     search: Optional[str] = Query(None, max_length=200, description="Matched against title and description (case-insensitive, substring)."),
     sort: ItemSortQuery = DEFAULT_ITEM_SORT,
+    ids: Optional[str] = Query(None, max_length=4000, description="Comma-separated item ids (up to 50): only these items, in this order - unknown ones are left out. `limit`, `offset`, `search` and `sort` are then ignored."),
     supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None,
 ):
     """A read-only page of this index's items - what the "Catalogue" screen shows to confirm a
@@ -941,6 +942,12 @@ async def list_my_index_items(
     this workspace's own, or doesn't exist, reads as empty rather than another tenant's data -
     `fetch_items` is client_id-scoped underneath."""
     client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    if ids is not None:
+        # The products a placement puts forward, by id: the console shows them with their name.
+        wanted = list(dict.fromkeys(i.strip() for i in ids.split(",") if i.strip()))[:50]
+        rows = [row for item_id in wanted for row in fetch_items(client_id, index_name, item_id=item_id)]
+        response.headers["X-Total-Count"] = str(len(rows))
+        return rows
     response.headers["X-Total-Count"] = str(count_products_in_catalog(client_id, index_name, search=search))
     return fetch_items(client_id, index_name, limit=limit, offset=offset, search=search, sort=sort)
 

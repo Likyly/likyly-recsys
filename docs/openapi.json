@@ -14054,6 +14054,25 @@
             }
           },
           {
+            "description": "Comma-separated item ids (up to 50): only these items, in this order - unknown ones are left out. `limit`, `offset`, `search` and `sort` are then ignored.",
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated item ids (up to 50): only these items, in this order - unknown ones are left out. `limit`, `offset`, `search` and `sort` are then ignored.",
+              "title": "Ids"
+            }
+          },
+          {
             "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
             "in": "header",
             "name": "X-Workspace-Id",

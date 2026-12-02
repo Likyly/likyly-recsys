@@ -174,6 +174,16 @@ class TestIndexItems:
         assert page.headers["x-total-count"] == "5"
         assert len(page.json()) == 2
 
+    def test_items_by_id_in_the_order_asked_unknown_ones_left_out(self, http, workspace):
+        # The console shows a placement's products put forward with their names.
+        self._push(http, workspace["secret"], "shoes", 4)
+
+        response = http.get("/clients/me/indexes/shoes/items", params={"ids": "sku-3, nope,sku-1,sku-3"}, headers=workspace["auth"])
+        assert response.status_code == 200
+        assert [i["item_id"] for i in response.json()] == ["sku-3", "sku-1"]
+        assert response.json()[0]["title"] == "Item 3"
+        assert response.headers["x-total-count"] == "2"
+
     def test_an_empty_or_unknown_index_reads_as_no_items_not_an_error(self, http, workspace):
         response = http.get("/clients/me/indexes/does-not-exist/items", headers=workspace["auth"])
         assert response.status_code == 200
