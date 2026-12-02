@@ -2,6 +2,7 @@ import hmac
 import os
 import pathlib
 import re
+import unicodedata
 # Some macOS Python installs don't wire the stdlib ssl module up to a trusted CA bundle,
 # so urllib-based HTTPS calls (PyJWKClient fetching Supabase's JWKS, below) fail with
 # CERTIFICATE_VERIFY_FAILED even though the certs it's asking for are perfectly valid.
@@ -60,7 +61,7 @@ from schemas import (
     ClientSelf, AccountDeletion,
     ClientAdminView, AdminOverview, AdminClientInsights, AdminIntegrationRow, AdminUpgradeRequest, AdminUser,
     RetentionStatus, RetentionRun,
-    DailyUsage, ClientRename, ClientUsageSummary, WorkspaceRename, WorkspaceSummary, CatalogIndex,
+    DailyUsage, ClientRename, ClientUsageSummary, WorkspaceRename, WorkspaceSummary, CatalogIndex, CatalogCreate, CatalogRename,
     EventType, EventTypeCreate, EventTypeUpdate, ImportSummary, Item, ItemUpsert, ItemImportRequest, ItemDeleteRequest, BatchResult, ErrorResponse,
     UserUpsert, UserImportRequest, CatalogEraseRequest, CatalogErased, ShopifyLink, ShopifyLinkRequest, ShopifyConnectRequest, ShopifyConnectApproved, ShopifyConnectClaim, Event, EventBatch, EventResult, EventBatchResult,
     RecommendationRequest, RecommendationResponse,
@@ -98,6 +99,7 @@ from db import (
     DEFAULT_ITEM_SORT,
     get_client_contact_email, create_upgrade_request, count_upgrade_requests_since,
     list_product_types_for_client, get_client_plan, set_client_plan,
+    list_catalog_names, catalog_labels, save_catalog, forget_catalog,
     get_client_event_types, upsert_client_event_type, delete_client_event_type, list_catalogs_for_client,
     EVENT_TIER_WEIGHTS, MANUAL, AUTO, VALID_PLANS, PLAN_FREE, PLAN_PRO, get_plan_limits, plan_limit_message, utcnow,
     KIND_ITEM, KIND_USER, resolve_internal_ids, resolve_external_ids, product_exists,
@@ -902,17 +904,56 @@ async def create_my_workspace(supabase_user_id: str = Depends(get_current_supaba
 
 @app.get("/clients/me/indexes", tags=["selfServiceClient"], response_model=List[CatalogIndex], summary="List my indexes", responses=_errors(401, 404))
 async def list_my_indexes(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
-    """The workspace's indexes - one per catalog namespace (product_type) it holds items in, with
-    the item count and how many data sources feed it. A data source that has not synced anything
-    yet does not create an index until its first item lands."""
+    """The workspace's indexes (catalogs) - one per catalog namespace (product_type) it holds
+    items in, plus the ones created in the console and still empty - with their name as people
+    read it, the item count and how many data sources feed it."""
     client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    return _catalog_rows(client_id)
+
+
+def _catalog_rows(client_id: int, only: Optional[str] = None) -> list[dict]:
     sources_per_index: dict[str, int] = {}
     for source in list_data_sources(client_id):
         sources_per_index[source["product_type"]] = sources_per_index.get(source["product_type"], 0) + 1
+    labels = catalog_labels(client_id)
     return [
-        {"name": name, "product_count": count_products_in_catalog(client_id, name), "data_source_count": sources_per_index.get(name, 0)}
-        for name in sorted(list_product_types_for_client(client_id))
+        {"name": name, "label": labels.get(name), "product_count": count_products_in_catalog(client_id, name), "data_source_count": sources_per_index.get(name, 0)}
+        for name in list_catalog_names(client_id) if only is None or name == only
     ]
+
+
+def _catalog_identifier(label: str) -> str:
+    """"Chaussures de running" -> "chaussures-de-running": what the API calls will name it."""
+    plain = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")[:64] or "catalogue"
+
+
+@app.post("/clients/me/indexes", tags=["selfServiceClient"], response_model=CatalogIndex, status_code=201, summary="Create a catalog", responses=_errors(401, 403, 404, 409, 422))
+async def create_my_index(payload: CatalogCreate, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """An empty catalog, named - its connector (or a file, or items pushed by the API) fills it
+    afterwards. Counts against the plan's catalog cap like one created by its first items."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    name = payload.name or _catalog_identifier(payload.label)
+    existing = list_catalog_names(client_id)
+    if name in existing:
+        raise HTTPException(status_code=409, detail=f"A catalog '{name}' already exists")
+    plan = get_client_plan(client_id)
+    limit = get_plan_limits(plan)["index_limit"]
+    if limit is not None and len(existing) >= limit:
+        raise HTTPException(status_code=403, detail=plan_limit_message(plan, f"{limit} catalog(s) max"))
+    save_catalog(client_id, name, payload.label.strip())
+    return _catalog_rows(client_id, only=name)[0]
+
+
+@app.patch("/clients/me/indexes/{index_name}", tags=["selfServiceClient"], response_model=CatalogIndex, summary="Rename a catalog", responses=_errors(401, 404, 422))
+async def rename_my_index(index_name: Annotated[str, Path(min_length=1, max_length=64, pattern=_CATALOG_PATTERN)], payload: CatalogRename, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """Changes the name people read. The identifier (`name`, the product_type of the API calls)
+    stays: nothing on the site has to change."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    if index_name not in list_catalog_names(client_id):
+        raise HTTPException(status_code=404, detail=f"No index '{index_name}' for this account")
+    save_catalog(client_id, index_name, payload.label.strip())
+    return _catalog_rows(client_id, only=index_name)[0]
 
 IndexNamePath = Annotated[str, Path(min_length=1, max_length=64, pattern=_CATALOG_PATTERN, description="An index's name, as GET /clients/me/indexes lists it.")]
 IndexItemIdPath = Annotated[str, Path(
@@ -980,14 +1021,18 @@ async def delete_my_index_item(index_name: IndexNamePath, item_id: IndexItemIdPa
 
 @app.delete("/clients/me/indexes/{index_name}", tags=["selfServiceClient"], response_model=Message, summary="Delete an index", responses=_errors(401, 404))
 async def delete_my_index(index_name: IndexNamePath, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
-    """Removes every item of this index - the "Supprimer" danger-zone action on the "Catalogue"
-    screen. Irreversible from here (no undo); the data sources (connectors) that fed this index
-    stay configured, only pointing at an index with nothing in it until a sync runs again. A
-    name with nothing to delete is a 404, same as any other not-found here."""
+    """Deletes the catalog from LIKYLY: its items, the connectors that fed it (or a next sync
+    would bring it back) and its name. Nothing changes on the site the items came from. The
+    interaction history is kept (still valid collaborative signal). A name with nothing to
+    delete is a 404."""
     client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
-    if index_name not in list_product_types_for_client(client_id):
+    if index_name not in list_catalog_names(client_id):
         raise HTTPException(status_code=404, detail=f"No index '{index_name}' for this account")
+    for source in list_data_sources(client_id):
+        if source["product_type"] == index_name:
+            data_source_service.delete_data_source(client_id, source["id"])
     removed = delete_catalog(client_id, index_name)
+    forget_catalog(client_id, index_name)
     return {"message": f"Index '{index_name}' deleted ({removed} item(s))"}
 
 @app.get("/clients/me/placements", tags=["selfServiceClient"], response_model=List[Placement], summary="List my placements", responses=_errors(401, 404))
@@ -1104,6 +1149,7 @@ async def get_my_analytics_detail(
     start: Optional[date] = Query(None, description="Inclusive start date (YYYY-MM-DD). Defaults to 30 days before `end`."),
     end: Optional[date] = Query(None, description="Inclusive end date (YYYY-MM-DD). Defaults to today."),
     placement: Optional[str] = Query(None, description="Only this placement (slug) for the totals, the comparison and the trend. The by-placement breakdown and the top items always cover every placement."),
+    compare_start: Optional[date] = Query(None, description="First day of the period to compare with (YYYY-MM-DD), as long as the one shown - e.g. the same days a year earlier. Defaults to the period just before."),
     supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None,
     authorization: Optional[str] = Header(None),
 ):
@@ -1123,10 +1169,15 @@ async def get_my_analytics_detail(
 
     totals, revenue_by_day = _performance_totals(client_id, since, until, placement)
 
-    # The period just before, same number of days - what the deltas on the cards compare with.
+    # The period compared with, same number of days: the one just before, or the one starting on
+    # compare_start (never after the period shown) - what every change on the page is measured on.
     span = end_date - start_date
-    prev_end_date = start_date - timedelta(days=1)
-    prev_start_date = prev_end_date - span
+    if compare_start is not None and compare_start < start_date:
+        prev_start_date = compare_start
+        prev_end_date = min(compare_start + span, start_date - timedelta(days=1))
+    else:
+        prev_end_date = start_date - timedelta(days=1)
+        prev_start_date = prev_end_date - span
     prev_since = datetime.combine(prev_start_date, datetime.min.time(), tzinfo=timezone.utc)
     prev_until = datetime.combine(prev_end_date, datetime.max.time(), tzinfo=timezone.utc)
     previous, _ = _performance_totals(client_id, prev_since, prev_until, placement)
@@ -1136,7 +1187,13 @@ async def get_my_analytics_detail(
     return {
         "start": start_date.isoformat(), "end": end_date.isoformat(), "placement": placement,
         "totals": totals,
-        "previous": {"start": prev_start_date.isoformat(), "end": prev_end_date.isoformat(), **previous},
+        "previous": {
+            "start": prev_start_date.isoformat(), "end": prev_end_date.isoformat(), **previous,
+            "timeseries": recommendation_trend(client_id, prev_since, prev_until, placement=placement),
+            "by_placement": recommendation_performance_by_placement_with_revenue(client_id, prev_since, prev_until),
+            # Wider than the 10 shown: an item of this period's top is likely found here.
+            "top_items": recommendation_top_items(client_id, prev_since, prev_until, limit=50),
+        },
         "timeseries": timeseries,
         "by_placement": recommendation_performance_by_placement_with_revenue(client_id, since, until),
         "revenue": {"purchases": totals["purchases"], "revenue": totals["revenue"]},

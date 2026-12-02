@@ -291,7 +291,8 @@ class TestIndexItems:
     def test_deleting_an_unknown_index_is_404(self, http, workspace):
         assert http.delete("/clients/me/indexes/does-not-exist", headers=workspace["auth"]).status_code == 404
 
-    def test_deleting_an_index_does_not_touch_its_data_source(self, http, workspace):
+    def test_deleting_an_index_removes_its_connectors_too(self, http, workspace):
+        # Otherwise its next sync would bring the deleted catalog back.
         created = http.post("/data-sources", headers=workspace["secret"], json={
             "name": "a", "type": "rest_api", "product_type": "shoes", "config": {"base_url": "https://example.invalid/p"},
         })
@@ -300,8 +301,35 @@ class TestIndexItems:
 
         http.delete("/clients/me/indexes/shoes", headers=workspace["auth"])
 
-        remaining = http.get("/data-sources", headers=workspace["secret"]).json()
-        assert [s["id"] for s in remaining] == [created.json()["id"]]
+        assert http.get("/data-sources", headers=workspace["secret"]).json() == []
+        assert http.get("/clients/me/indexes", headers=workspace["auth"]).json() == []
+
+    def test_a_catalog_is_created_named_and_renamed_its_identifier_never_changes(self, http, workspace):
+        created = http.post("/clients/me/indexes", headers=workspace["auth"], json={"label": "Chaussures de running"})
+        assert created.status_code == 201, created.text
+        assert created.json() == {"name": "chaussures-de-running", "label": "Chaussures de running", "product_count": 0, "data_source_count": 0}
+        assert http.post("/clients/me/indexes", headers=workspace["auth"], json={"label": "Autre", "name": "chaussures-de-running"}).status_code == 409
+
+        renamed = http.patch("/clients/me/indexes/chaussures-de-running", headers=workspace["auth"], json={"label": "Running"})
+        assert renamed.status_code == 200 and renamed.json()["label"] == "Running"
+        self._push(http, workspace["secret"], "chaussures-de-running", 2)  # the empty catalog fills up
+        listed = http.get("/clients/me/indexes", headers=workspace["auth"]).json()
+        assert [(i["name"], i["label"], i["product_count"]) for i in listed] == [("chaussures-de-running", "Running", 2)]
+        assert http.get("/clients/me/usage", headers=workspace["auth"]).json()["index_count"] == 1
+
+        assert http.patch("/clients/me/indexes/unknown", headers=workspace["auth"], json={"label": "x"}).status_code == 404
+        assert http.patch("/clients/me/indexes/chaussures-de-running", headers=workspace["auth"], json={"label": ""}).status_code == 422
+
+    def test_an_empty_catalog_takes_the_free_plans_slot_and_can_be_deleted(self, http, workspace):
+        assert http.post("/clients/me/indexes", headers=workspace["auth"], json={"label": "Films"}).status_code == 201
+        over = http.post("/clients/me/indexes", headers=workspace["auth"], json={"label": "Livres"})
+        assert over.status_code == 403 and "1 catalog(s) max" in over.json()["detail"]
+        blocked = http.put("/items/x", params={"data_product_type": "books"}, headers=workspace["secret"], json={"title": "t"})
+        assert blocked.status_code == 403
+
+        assert http.delete("/clients/me/indexes/films", headers=workspace["auth"]).status_code == 200
+        assert http.get("/clients/me/indexes", headers=workspace["auth"]).json() == []
+        assert http.post("/clients/me/indexes", headers=workspace["auth"], json={"label": "Livres"}).status_code == 201
 
     def test_write_routes_require_a_session(self, http):
         assert http.put("/clients/me/indexes/shoes/items/a", json={"title": "x"}).status_code == 401

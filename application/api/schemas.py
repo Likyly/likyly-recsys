@@ -591,9 +591,20 @@ class CatalogIndex(BaseModel):
     """One index of the workspace = one catalog namespace (product_type): its own items, its
     own trained model. Indexes have no separate lifecycle - one appears as soon as a data
     source or an item push writes into a new product_type."""
-    name: str = Field(description="The index name - the product_type / data_product_type used everywhere else in this API.")
+    name: str = Field(description="The index name - the product_type / data_product_type used everywhere else in this API. Never changes.")
+    label: Optional[str] = Field(default=None, description="The catalog's name as people read it (\"Chaussures de running\"), set in the console. Null: shown as `name`.")
     product_count: int
     data_source_count: int
+
+
+class CatalogCreate(BaseModel):
+    """A new, empty catalog - its connector or its first items fill it afterwards."""
+    label: str = Field(min_length=1, max_length=120, description="The catalog's name as people read it.")
+    name: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$', description="Its identifier (product_type) in the API calls. Derived from `label` when left out. Never changes afterwards.")
+
+
+class CatalogRename(BaseModel):
+    label: str = Field(min_length=1, max_length=120)
 
 
 class ClientUsageSummary(BaseModel):
@@ -1538,6 +1549,15 @@ class AnalyticsDetailPlacementRow(AnalyticsPlacementRow):
     revenue: float = 0.0
 
 
+class AnalyticsComparison(AnalyticsPreviousTotals):
+    """The period compared with - the one just before by default, or the one starting on
+    `compare_start` - with its own trend, breakdown by placement and top items, so every figure
+    of the page can show its change."""
+    timeseries: List[AnalyticsDetailTimeseriesPoint] = []
+    by_placement: List[AnalyticsDetailPlacementRow] = []
+    top_items: List["AnalyticsTopItem"] = []
+
+
 class AnalyticsDetailOut(BaseModel):
     """The depth behind the summary, every plan. `placement` (when given) narrows
     totals, previous and timeseries; by_placement and top_items always cover every placement."""
@@ -1545,7 +1565,7 @@ class AnalyticsDetailOut(BaseModel):
     end: str
     placement: Optional[str] = None
     totals: AnalyticsTotals
-    previous: AnalyticsPreviousTotals
+    previous: AnalyticsComparison
     timeseries: List[AnalyticsDetailTimeseriesPoint]
     by_placement: List[AnalyticsDetailPlacementRow]
     revenue: AnalyticsRevenue
@@ -1618,6 +1638,7 @@ class AnalyticsItemsOut(AnalyticsWindow):
     items: List[AnalyticsTopItem]
 
 
+AnalyticsComparison.model_rebuild()
 AnalyticsDetailOut.model_rebuild()  # its top_items refers to AnalyticsTopItem, defined above
 
 

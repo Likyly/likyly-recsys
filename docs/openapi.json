@@ -1062,6 +1062,79 @@
         "title": "AdminWorkspaceBrief",
         "type": "object"
       },
+      "AnalyticsComparison": {
+        "description": "The period compared with - the one just before by default, or the one starting on\n`compare_start` - with its own trend, breakdown by placement and top items, so every figure\nof the page can show its change.",
+        "properties": {
+          "by_placement": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsDetailPlacementRow"
+            },
+            "title": "By Placement",
+            "type": "array"
+          },
+          "clicks": {
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "ctr": {
+            "title": "Ctr",
+            "type": "number"
+          },
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "impressions": {
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "purchases": {
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "recommendations_served": {
+            "title": "Recommendations Served",
+            "type": "integer"
+          },
+          "revenue": {
+            "title": "Revenue",
+            "type": "number"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "timeseries": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsDetailTimeseriesPoint"
+            },
+            "title": "Timeseries",
+            "type": "array"
+          },
+          "top_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsTopItem"
+            },
+            "title": "Top Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recommendations_served",
+          "impressions",
+          "clicks",
+          "ctr",
+          "purchases",
+          "revenue",
+          "start",
+          "end"
+        ],
+        "title": "AnalyticsComparison",
+        "type": "object"
+      },
       "AnalyticsDetailOut": {
         "description": "The depth behind the summary, every plan. `placement` (when given) narrows\ntotals, previous and timeseries; by_placement and top_items always cover every placement.",
         "properties": {
@@ -1094,7 +1167,7 @@
             "title": "Placement"
           },
           "previous": {
-            "$ref": "#/components/schemas/AnalyticsPreviousTotals"
+            "$ref": "#/components/schemas/AnalyticsComparison"
           },
           "revenue": {
             "$ref": "#/components/schemas/AnalyticsRevenue"
@@ -1733,55 +1806,6 @@
         "title": "AnalyticsPlanOut",
         "type": "object"
       },
-      "AnalyticsPreviousTotals": {
-        "description": "The same totals over the period just before, of the same length.",
-        "properties": {
-          "clicks": {
-            "title": "Clicks",
-            "type": "integer"
-          },
-          "ctr": {
-            "title": "Ctr",
-            "type": "number"
-          },
-          "end": {
-            "title": "End",
-            "type": "string"
-          },
-          "impressions": {
-            "title": "Impressions",
-            "type": "integer"
-          },
-          "purchases": {
-            "title": "Purchases",
-            "type": "integer"
-          },
-          "recommendations_served": {
-            "title": "Recommendations Served",
-            "type": "integer"
-          },
-          "revenue": {
-            "title": "Revenue",
-            "type": "number"
-          },
-          "start": {
-            "title": "Start",
-            "type": "string"
-          }
-        },
-        "required": [
-          "recommendations_served",
-          "impressions",
-          "clicks",
-          "ctr",
-          "purchases",
-          "revenue",
-          "start",
-          "end"
-        ],
-        "title": "AnalyticsPreviousTotals",
-        "type": "object"
-      },
       "AnalyticsRevenue": {
         "properties": {
           "purchases": {
@@ -2140,6 +2164,38 @@
         "title": "CachePurged",
         "type": "object"
       },
+      "CatalogCreate": {
+        "description": "A new, empty catalog - its connector or its first items fill it afterwards.",
+        "properties": {
+          "label": {
+            "description": "The catalog's name as people read it.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its identifier (product_type) in the API calls. Derived from `label` when left out. Never changes afterwards.",
+            "title": "Name"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "CatalogCreate",
+        "type": "object"
+      },
       "CatalogEraseRequest": {
         "properties": {
           "confirm": {
@@ -2199,8 +2255,20 @@
             "title": "Data Source Count",
             "type": "integer"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The catalog's name as people read it (\"Chaussures de running\"), set in the console. Null: shown as `name`.",
+            "title": "Label"
+          },
           "name": {
-            "description": "The index name - the product_type / data_product_type used everywhere else in this API.",
+            "description": "The index name - the product_type / data_product_type used everywhere else in this API. Never changes.",
             "title": "Name",
             "type": "string"
           },
@@ -2215,6 +2283,21 @@
           "data_source_count"
         ],
         "title": "CatalogIndex",
+        "type": "object"
+      },
+      "CatalogRename": {
+        "properties": {
+          "label": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "CatalogRename",
         "type": "object"
       },
       "CatalogStats": {
@@ -11555,6 +11638,25 @@
             }
           },
           {
+            "description": "First day of the period to compare with (YYYY-MM-DD), as long as the one shown - e.g. the same days a year earlier. Defaults to the period just before.",
+            "in": "query",
+            "name": "compare_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day of the period to compare with (YYYY-MM-DD), as long as the one shown - e.g. the same days a year earlier. Defaults to the period just before.",
+              "title": "Compare Start"
+            }
+          },
+          {
             "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
             "in": "header",
             "name": "X-Workspace-Id",
@@ -13760,7 +13862,7 @@
     },
     "/clients/me/indexes": {
       "get": {
-        "description": "The workspace's indexes - one per catalog namespace (product_type) it holds items in, with\nthe item count and how many data sources feed it. A data source that has not synced anything\nyet does not create an index until its first item lands.",
+        "description": "The workspace's indexes (catalogs) - one per catalog namespace (product_type) it holds\nitems in, plus the ones created in the console and still empty - with their name as people\nread it, the item count and how many data sources feed it.",
         "operationId": "list_my_indexes",
         "parameters": [
           {
@@ -13856,11 +13958,135 @@
         "tags": [
           "selfServiceClient"
         ]
+      },
+      "post": {
+        "description": "An empty catalog, named - its connector (or a file, or items pushed by the API) fills it\nafterwards. Counts against the plan's catalog cap like one created by its first items.",
+        "operationId": "create_my_index",
+        "parameters": [
+          {
+            "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogIndex"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked `X-API-Key`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The public key can't do this (secret key required), or a plan limit was reached."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The referenced resource does not exist for this account."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not possible in the current state - `detail` says what is missing (e.g. no model to retrain yet)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is malformed - `detail` lists the offending fields."
+          },
+          "429": {
+            "description": "Rate limit exceeded at the API gateway - retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create a catalog",
+        "tags": [
+          "selfServiceClient"
+        ]
       }
     },
     "/clients/me/indexes/{index_name}": {
       "delete": {
-        "description": "Removes every item of this index - the \"Supprimer\" danger-zone action on the \"Catalogue\"\nscreen. Irreversible from here (no undo); the data sources (connectors) that fed this index\nstay configured, only pointing at an index with nothing in it until a sync runs again. A\nname with nothing to delete is a 404, same as any other not-found here.",
+        "description": "Deletes the catalog from LIKYLY: its items, the connectors that fed it (or a next sync\nwould bring it back) and its name. Nothing changes on the site the items came from. The\ninteraction history is kept (still valid collaborative signal). A name with nothing to\ndelete is a 404.",
         "operationId": "delete_my_index",
         "parameters": [
           {
@@ -13963,6 +14189,122 @@
           }
         ],
         "summary": "Delete an index",
+        "tags": [
+          "selfServiceClient"
+        ]
+      },
+      "patch": {
+        "description": "Changes the name people read. The identifier (`name`, the product_type of the API calls)\nstays: nothing on the site has to change.",
+        "operationId": "rename_my_index",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "index_name",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-zA-Z0-9_-]+$",
+              "title": "Index Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogIndex"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked `X-API-Key`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The referenced resource does not exist for this account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is malformed - `detail` lists the offending fields."
+          },
+          "429": {
+            "description": "Rate limit exceeded at the API gateway - retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Rename a catalog",
         "tags": [
           "selfServiceClient"
         ]

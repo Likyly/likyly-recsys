@@ -73,7 +73,7 @@ def _check_catalog_room(client_id: int, plan: str, product_type: str) -> None:
     then every item refused at sync time: say it now, with the catalog in the way and the two
     ways out that stay on the same plan (write into that catalog, or empty it)."""
     index_limit = db.get_plan_limits(plan)["index_limit"]
-    existing = sorted(db.list_product_types_for_client(client_id))
+    existing = db.list_catalog_names(client_id)
     if index_limit is None or product_type in existing or len(existing) < index_limit:
         return
     names = ", ".join(f"'{name}'" for name in existing)

@@ -48,6 +48,7 @@ import db  # noqa: E402
 logger = logging.getLogger(__name__)
 
 CATALOG = "running"
+CATALOG_LABEL = "Chaussures de running"
 DISPLAY_NAME = "Paris Running"
 # The made-up Shopify store the workspace is tied to, as the LIKYLY app for Shopify ties a real one.
 SHOPIFY_SHOP = "paris-running.myshopify.com"
@@ -338,6 +339,7 @@ def seed_catalog(client_id: int) -> None:
         for pid, title, category, brand, price, description in PRODUCTS
     ]
     ingestion.upsert_items_batch(client_id, CATALOG, entries)
+    db.save_catalog(client_id, CATALOG, CATALOG_LABEL)
 
 
 # The order the console lists the placements in (newest first): the product page, the home page,

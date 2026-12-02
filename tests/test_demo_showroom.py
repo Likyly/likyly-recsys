@@ -121,6 +121,7 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
     assert pdp["business_rules"]["exclude_current_item"] is True
     assert db.get_client_self_by_id(client_id)["shopify_shop"] == demo_showroom.SHOPIFY_SHOP
     assert [k["name"] for k in db.list_site_public_keys(client_id)] == [demo_showroom.PIXEL_KEY_NAME]
+    assert db.catalog_labels(client_id) == {demo_showroom.CATALOG: demo_showroom.CATALOG_LABEL}
 
     now = datetime.now(timezone.utc)
     written = demo_showroom.refresh(client_id, now=now)

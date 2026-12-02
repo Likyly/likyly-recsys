@@ -63,7 +63,7 @@ def usage_summary(client_id: int) -> dict:
         "plan": plan,
         "product_count": db.count_products_for_client(client_id),
         "product_limit": limits["product_limit"],
-        "index_count": len(db.list_product_types_for_client(client_id)),
+        "index_count": len(db.list_catalog_names(client_id)),
         "index_limit": limits["index_limit"],
         "data_source_count": db.count_data_sources(client_id),
         "data_source_limit": limits["data_source_limit"],

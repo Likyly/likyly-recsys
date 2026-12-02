@@ -173,6 +173,31 @@ def test_detail_previous_period_is_the_same_length_just_before(http, workspace):
     assert body["totals"]["clicks"] == 0
 
 
+def test_detail_compares_with_any_earlier_period_of_the_same_length_figure_by_figure(http, workspace):
+    db.set_client_plan(workspace["client_id"], db.PLAN_PRO)
+    _create_placement(http, workspace["secret"])
+    _seed_activity(http, workspace["public"], "pdp-related")
+    today = date.today()
+
+    # Next week compared with this week, chosen by its first day: the activity is on the compared side.
+    start, end = today + timedelta(days=14), today + timedelta(days=20)
+    body = http.get("/clients/me/analytics/detail", params={
+        "start": start.isoformat(), "end": end.isoformat(), "compare_start": (today - timedelta(days=3)).isoformat(),
+    }, headers=workspace["auth"]).json()
+    previous = body["previous"]
+    assert (previous["start"], previous["end"]) == ((today - timedelta(days=3)).isoformat(), (today + timedelta(days=3)).isoformat())
+    assert previous["clicks"] == 1 and body["totals"]["clicks"] == 0
+    assert [(p["date"], p["clicks"]) for p in previous["timeseries"]] == [(today.isoformat(), 1)]
+    assert [(row["placement"], row["clicks"]) for row in previous["by_placement"]] == [("pdp-related", 1)]
+    assert previous["top_items"][0]["clicks"] == 1
+
+    # A compared period overlapping the one shown is cut at the day before it.
+    body = http.get("/clients/me/analytics/detail", params={
+        "start": start.isoformat(), "end": end.isoformat(), "compare_start": (start - timedelta(days=2)).isoformat(),
+    }, headers=workspace["auth"]).json()
+    assert body["previous"]["end"] == (start - timedelta(days=1)).isoformat()
+
+
 def test_detail_placement_filter_narrows_totals_and_trend_not_the_breakdown(http, workspace):
     db.set_client_plan(workspace["client_id"], db.PLAN_PRO)
     _create_placement(http, workspace["secret"])

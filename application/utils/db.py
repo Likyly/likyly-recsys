@@ -785,6 +785,18 @@ class PlatformLinkModel(Base):
     )
 
 
+class CatalogModel(Base):
+    """A catalog's name as people read it, next to its identifier (product_type, never renamed),
+    and the catalogs created in the console before anything was put in them (migration 0013).
+    A product_type with items is a catalog with or without a row here."""
+    __tablename__ = "catalogs"
+
+    client_id = Column(Integer, ForeignKey("clients.id", ondelete="CASCADE"), primary_key=True)
+    name = Column(String(64), primary_key=True)
+    label = Column(String(120), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"))
+
+
 class PlatformConnectRequestModel(Base):
     """A merchant's "tie this shop to my workspace", approved on likyly.com and claimed once by
     the platform's LIKYLY app (migration 0011). Keyed by the hash of the app's one-time state."""
@@ -2020,6 +2032,36 @@ def delete_catalog(client_id: int, product_type: str) -> int:
         session.query(IdMapModel).filter_by(client_id=client_id, product_type=product_type, kind=KIND_ITEM).delete(synchronize_session=False)
         session.commit()
         return removed
+
+
+def list_catalog_names(client_id: int) -> list[str]:
+    """Every catalog of the workspace: the product_types holding items, and the ones created in
+    the console and still empty."""
+    with SessionLocal() as session:
+        declared = [r[0] for r in session.query(CatalogModel.name).filter_by(client_id=client_id).all()]
+    return sorted(set(list_product_types_for_client(client_id)) | set(declared))
+
+
+def catalog_labels(client_id: int) -> dict[str, Optional[str]]:
+    with SessionLocal() as session:
+        return {r.name: r.label for r in session.query(CatalogModel).filter_by(client_id=client_id).all()}
+
+
+def save_catalog(client_id: int, name: str, label: Optional[str]) -> None:
+    """Creates the catalog's row, or renames it (the label only: the identifier never changes)."""
+    with SessionLocal() as session:
+        session.execute(
+            pg_insert(CatalogModel.__table__)
+            .values(client_id=client_id, name=name, label=label)
+            .on_conflict_do_update(index_elements=["client_id", "name"], set_={"label": label})
+        )
+        session.commit()
+
+
+def forget_catalog(client_id: int, name: str) -> None:
+    with SessionLocal() as session:
+        session.query(CatalogModel).filter_by(client_id=client_id, name=name).delete(synchronize_session=False)
+        session.commit()
 
 
 def erase_catalog_data(client_id: int, product_type: str) -> dict[str, int]:

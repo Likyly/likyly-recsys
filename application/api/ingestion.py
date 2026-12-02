@@ -24,7 +24,7 @@ from db import (  # noqa: E402
     ADD_TO_CART, DEFAULT_EVENT_TIER, DEFAULT_ITEM_SORT, EVENT_TYPE_ALIASES, PURCHASE, last_clicks_for, utcnow, KIND_ITEM, KIND_USER, count_products_for_client,
     delete_product_profile, delete_user_data, fetch_products, fetch_user_rows,
     get_client_event_type_weights, get_client_plan, get_plan_limits, insert_interactions,
-    list_product_types_for_client, plan_limit_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
+    list_catalog_names, plan_limit_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
     upsert_product_profile, upsert_user, update_product_embedding, fetch_item_properties,
 )
 from ids import numeric_alias  # noqa: E402
@@ -111,7 +111,7 @@ def _check_index_limit(client_id: int, product_type: str) -> None:
     index_limit = get_plan_limits(plan)["index_limit"]
     if index_limit is None:
         return
-    existing = set(list_product_types_for_client(client_id))
+    existing = set(list_catalog_names(client_id))
     if product_type not in existing and len(existing) >= index_limit:
         raise PlanLimitError(plan_limit_message(plan, f"{index_limit} catalog{'' if index_limit == 1 else 's'} max"))
 
@@ -170,7 +170,7 @@ def upsert_items_batch(client_id: int, product_type: str, entries: list) -> Batc
     product_limit = limits["product_limit"]
     current_count = count_products_for_client(client_id) if product_limit is not None else 0
     index_limit = limits["index_limit"]
-    known_indexes = set(list_product_types_for_client(client_id)) if index_limit is not None else set()
+    known_indexes = set(list_catalog_names(client_id)) if index_limit is not None else set()
 
     succeeded = 0
     for index, entry in enumerate(entries):
