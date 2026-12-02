@@ -138,6 +138,10 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
 
     monkeypatch.setattr(app_module, "_decode_supabase_jwt", lambda authorization: {"sub": sub, "email": "demo-shop@example.com"})
     headers = {"Authorization": "Bearer x"}
+    demo_showroom.backdate_workspace(client_id)
+    for slug in demo_showroom._DISPLAY_ORDER:  # no placement looks broken
+        health = http.get(f"/clients/me/placements/{slug}/health", headers=headers).json()
+        assert "public_key_rotated" not in [c["name"] for c in health["checks"]], slug
     detail = http.get("/clients/me/analytics/detail", headers=headers).json()
     assert detail["totals"]["recommendations_served"] > 100
     assert detail["totals"]["clicks"] > 0 and detail["totals"]["revenue"] > 0

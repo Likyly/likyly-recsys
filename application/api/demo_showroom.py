@@ -374,6 +374,18 @@ def seed_shopify(client_id: int) -> None:
         db.create_site_public_key(client_id, PIXEL_KEY_NAME)
 
 
+def backdate_workspace(client_id: int) -> None:
+    """The workspace and its keys date from the start of the made-up history, as a shop's would:
+    a key "issued" after the last call of a quiet placement made its health say the site no longer
+    showed the block."""
+    with db.SessionLocal() as session:
+        session.execute(text(
+            "UPDATE clients SET created_at = :at, public_key_rotated_at = :at, secret_key_rotated_at = :at WHERE id = :c"
+        ), {"at": _TREND_ORIGIN, "c": client_id})
+        session.execute(text("UPDATE public_keys SET created_at = :at WHERE client_id = :c"), {"at": _TREND_ORIGIN, "c": client_id})
+        session.commit()
+
+
 def reset_traffic(client_id: int) -> None:
     """Deletes every recommendation and event of the demo workspace (the model history stays)."""
     with db.SessionLocal() as session:
@@ -390,6 +402,7 @@ def prepare_workspace(client_id: int) -> None:
     seed_catalog(client_id)
     seed_placements(client_id)
     seed_shopify(client_id)
+    backdate_workspace(client_id)
     if refresh(client_id) is not None:
         retrain_if_due(client_id)
 
