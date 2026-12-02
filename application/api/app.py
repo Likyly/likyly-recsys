@@ -2905,63 +2905,18 @@ async def get_rec_session_for_user(
     records = rec_session(client_id, data_product_type, viewed, count) if viewed else []
     return _explicit_reply(records, "session", trace, client_id=client_id, product_type=data_product_type, background_tasks=background_tasks, response=response, user_id=user_id)
 
-origins = ['*']
-
-# allow_credentials=True is invalid together with a wildcard origin (browsers refuse the
-# combination per spec) - and it was never needed anyway, since every client authenticates
-# via the X-API-Key header, not cookies.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    # Browsers hide every non-safelisted response header from page JS unless it is exposed
-    # here - and the legacy array responses deliver their recommendation_id in a header.
-    expose_headers=["X-Request-ID", "X-Recommendation-Id", "X-Recommendation-Strategy", "X-Total-Count"],
-)
-
-# Prometheus metrics: request count and latency, labeled by the route *template* (e.g.
-# "/getRec/content/{product_id}/{count}") rather than the raw URL, so a busy endpoint's
-# metrics don't explode into one time series per product_id ever requested.
-REQUEST_COUNT = Counter(
-    "recsys_api_requests_total", "Total API requests", ["method", "path", "status_code"],
-)
-REQUEST_LATENCY = Histogram(
-    "recsys_api_request_duration_seconds", "Request latency in seconds", ["method", "path"],
-)
-
-
-# Which SDK / CMS plugin / tool each workspace uses, for the back-office (client_integrations).
-# Read from X-Likyly-Client (browsers can't set a User-Agent) or the User-Agent the SDKs send
-# ("likyly-wordpress/1.2 WordPress/6.6"). Written at most once per key, agent and version every
-# 10 minutes, off the response path - an integration record must never slow down an API call.
-_INTEGRATION_SEEN: dict[tuple[str, str, str], float] = {}
-_INTEGRATION_DEBOUNCE_SECONDS = 600.0
-_integration_tasks: set = set()
-
-
-def _record_integration_for_key(api_key: str, ident: dict) -> None:
-    try:
-        resolved = get_client_and_scope_by_api_key(api_key)
-        client_id = resolved[0] if resolved else None
-        if client_id is None:
-            developer = _developer_key_client(api_key)
-            client_id = developer[0] if developer else None
-        if client_id is not None:
-            admin_queries.record_integration(client_id, ident["agent"], ident["version"], ident["platform"], ident["user_agent"])
-    except Exception as error:  # noqa: BLE001 - monitoring only
-        log_event("integration_record_failed", error=type(error).__name__)
-
-
 # Read-only workspaces (the prospects' demo account, demo_showroom.py): anyone may sign in and look
 # around, nobody may change anything. Every write made with that account's token - the console's
 # session (Authorization) or an assistant's OAuth token (X-API-Key) - is refused here, before any
 # route runs; reads, and the few POSTs that only compute an answer, go through. The token is only
 # decoded, not verified: a forged one can at worst get its own request refused, the route still
 # verifies it as usual. The set of accounts is cached briefly - one query, not one per request.
+# Registered before CORSMiddleware, so CORS wraps it: the refusal reaches the console readable
+# (without the CORS headers, a browser reports it as a network error). Training the model is allowed:
+# it changes nothing anyone set, the plan's daily quota caps it, and a prospect sees it work.
 _READ_ONLY_EXEMPT = (
     ("POST", re.compile(r"^/clients/me$")),  # sign-in: get-or-create the workspace
+    ("POST", re.compile(r"^/clients/me/generateModel$")),
     ("PUT", re.compile(r"^/clients/me/oauth-grants/[^/]+$")),  # connecting an assistant, in read-only too
     ("POST", re.compile(r"^/placements/[^/]+/preview$")),
     ("POST", re.compile(r"^/data-sources/[^/]+/(test|preview|field-mapping/dry-run)$")),
@@ -3012,6 +2967,55 @@ async def read_only_workspace_middleware(request: Request, call_next):
                 "Create your free account at https://www.likyly.com to try it with your own catalog.",
             )})
     return await call_next(request)
+
+
+origins = ['*']
+
+# allow_credentials=True is invalid together with a wildcard origin (browsers refuse the
+# combination per spec) - and it was never needed anyway, since every client authenticates
+# via the X-API-Key header, not cookies.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    # Browsers hide every non-safelisted response header from page JS unless it is exposed
+    # here - and the legacy array responses deliver their recommendation_id in a header.
+    expose_headers=["X-Request-ID", "X-Recommendation-Id", "X-Recommendation-Strategy", "X-Total-Count"],
+)
+
+# Prometheus metrics: request count and latency, labeled by the route *template* (e.g.
+# "/getRec/content/{product_id}/{count}") rather than the raw URL, so a busy endpoint's
+# metrics don't explode into one time series per product_id ever requested.
+REQUEST_COUNT = Counter(
+    "recsys_api_requests_total", "Total API requests", ["method", "path", "status_code"],
+)
+REQUEST_LATENCY = Histogram(
+    "recsys_api_request_duration_seconds", "Request latency in seconds", ["method", "path"],
+)
+
+
+# Which SDK / CMS plugin / tool each workspace uses, for the back-office (client_integrations).
+# Read from X-Likyly-Client (browsers can't set a User-Agent) or the User-Agent the SDKs send
+# ("likyly-wordpress/1.2 WordPress/6.6"). Written at most once per key, agent and version every
+# 10 minutes, off the response path - an integration record must never slow down an API call.
+_INTEGRATION_SEEN: dict[tuple[str, str, str], float] = {}
+_INTEGRATION_DEBOUNCE_SECONDS = 600.0
+_integration_tasks: set = set()
+
+
+def _record_integration_for_key(api_key: str, ident: dict) -> None:
+    try:
+        resolved = get_client_and_scope_by_api_key(api_key)
+        client_id = resolved[0] if resolved else None
+        if client_id is None:
+            developer = _developer_key_client(api_key)
+            client_id = developer[0] if developer else None
+        if client_id is not None:
+            admin_queries.record_integration(client_id, ident["agent"], ident["version"], ident["platform"], ident["user_agent"])
+    except Exception as error:  # noqa: BLE001 - monitoring only
+        log_event("integration_record_failed", error=type(error).__name__)
 
 
 @app.middleware("http")

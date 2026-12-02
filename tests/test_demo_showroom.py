@@ -56,6 +56,18 @@ def test_every_change_by_the_demo_account_is_refused(http, accounts, method, pat
     assert db.get_client_self_by_id(accounts["demo_id"])["display_name"] is None
 
 
+def test_the_refusal_reaches_the_browser(http, accounts):
+    # Without the CORS headers a browser shows "network error" instead of the message.
+    response = http.patch("/clients/me", headers={**accounts["demo"], "Origin": "https://www.likyly.com"}, json={"display_name": "x"})
+    assert response.status_code == 403
+    assert response.headers.get("access-control-allow-origin") == "*"
+
+
+def test_the_demo_account_may_train_the_model(http, accounts):
+    response = http.post("/clients/me/generateModel?data_product_type=running", headers=accounts["demo"])
+    assert response.status_code != 403
+
+
 def test_the_refusal_speaks_french_by_default(http, accounts):
     response = http.patch("/clients/me", headers=accounts["demo"], json={"display_name": "x"})
     assert response.status_code == 403
@@ -101,11 +113,23 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
     demo_showroom.seed_catalog(client_id)
     demo_showroom.seed_placements(client_id)
     demo_showroom.seed_placements(client_id)  # again: nothing duplicated, nothing fails
+    demo_showroom.seed_shopify(client_id)
+    demo_showroom.seed_shopify(client_id)
+    assert [p["slug"] for p in db.list_placements(client_id)] == demo_showroom._DISPLAY_ORDER
+    assert db.get_client_self_by_id(client_id)["shopify_shop"] == demo_showroom.SHOPIFY_SHOP
+    assert [k["name"] for k in db.list_site_public_keys(client_id)] == [demo_showroom.PIXEL_KEY_NAME]
 
     now = datetime.now(timezone.utc)
     written = demo_showroom.refresh(client_id, now=now)
     assert written > 48
     assert demo_showroom.refresh(client_id, now=now) == 0
+    with db.SessionLocal() as session:  # the recent hours written again: nothing twice
+        twice = session.execute(text(
+            "SELECT count(*) FROM (SELECT event_id FROM interactions WHERE client_id = :c GROUP BY event_id HAVING count(*) > 1) d"
+        ), {"c": client_id}).scalar()
+        assert twice == 0
+        latest = session.execute(text("SELECT max(created_at) FROM recommendations WHERE client_id = :c"), {"c": client_id}).scalar()
+    assert now - latest < timedelta(hours=1), "the dashboard ends now, not hours ago"
     with db.engine.connect() as other:  # another refresh under way: nothing done, and it says so
         other.execute(text("SELECT pg_advisory_lock(:key)"), {"key": demo_showroom._LOCK_KEY})
         assert demo_showroom.refresh(client_id, now=now) is None

@@ -1,5 +1,6 @@
-"""The prospects' demo workspace (the "showroom"): a made-up running shop whose console is full -
-catalog, four placements, 90 days of recommendations, clicks, carts and orders, a trained model -
+"""The prospects' demo workspace (the "showroom"): "Paris Running", a made-up Shopify running store
+whose console is full - catalog, four placements, 90 days of recommendations, clicks, carts and
+orders, a trained model -
 for anyone given the demo sign-in to look around. The workspace is read-only (clients.read_only,
 app.py's read_only_workspace_middleware): nobody can change it.
 
@@ -8,9 +9,11 @@ directory reviewers sign in with and write to.
 
 The traffic is generated hour by hour, deterministically (each hour's random generator is seeded
 with the hour), and written straight into the tables the console reads - the same rows the API
-writes for a real shop. The refresh fills in every hour of the last 90 days still missing, up to
-the hour that just ended, so the dashboard always ends today; it runs at setup and then every hour
-from the API process (start_hourly_refresh). Older demo rows are deleted, so the demo stays light.
+writes for a real shop. The refresh fills in every hour of the last 90 days still missing, and
+writes the last few hours again up to now (every row has an id, so nothing is written twice): the
+dashboard always ends now, and each placement's health sees calls minutes old. It runs at setup and
+then every 10 minutes from the API process (start_hourly_refresh). Older demo rows are deleted, so
+the demo stays light.
 
     # creates (or repairs) the account and its workspace; the password is read from the environment
     docker exec -e DEMO_SHOWROOM_PASSWORD='...' -e PYTHONPATH=/srv/application/utils:/srv/application/api \
@@ -45,7 +48,11 @@ import db  # noqa: E402
 logger = logging.getLogger(__name__)
 
 CATALOG = "running"
-DISPLAY_NAME = "Foulée - boutique de démonstration"
+DISPLAY_NAME = "Paris Running"
+# The made-up Shopify store the workspace is tied to, as the LIKYLY app for Shopify ties a real one.
+SHOPIFY_SHOP = "paris-running.myshopify.com"
+PIXEL_KEY_NAME = "Pixel Shopify"  # the key the console's purchase-tracking panel puts in the pixel
+RECENT_HOURS = 6  # written again on every refresh, up to now
 CURRENCY = "EUR"
 HISTORY_DAYS = 90
 KEEP_DAYS = 100  # demo rows older than this are deleted
@@ -203,7 +210,7 @@ def generate_hour(hour_start: datetime, client_id: int = 0) -> tuple[list[dict],
             ordered_at = carted_at + timedelta(seconds=rng.randrange(60, 900))
             if ordered_at >= hour_start + timedelta(hours=1):
                 ordered_at = hour_start + timedelta(minutes=59, seconds=59)
-            order_id = f"FOU-{stamp}-{n:03d}-{position}"
+            order_id = f"PR-{stamp}-{n:03d}-{position}"
             events.append({
                 "type": db.PURCHASE, "item_id": item, "at": ordered_at, **who, **attributed,
                 "quantity": 2 if rng.random() < 0.04 else 1, "event_id": f"demo-{order_id}",
@@ -214,12 +221,15 @@ def generate_hour(hour_start: datetime, client_id: int = 0) -> tuple[list[dict],
     for n in range(rng.choices([0, 1, 2], weights=[0.82, 0.16, 0.02])[0] if _HOURLY[hour_start.hour] > 0.3 else 0):
         user, taste = rng.choice(USERS)
         item = rng.choice(_BY_CATEGORY[taste])
-        order_id = f"FOU-{stamp}-direct-{n}"
+        order_id = f"PR-{stamp}-direct-{n}"
         events.append({
             "type": db.PURCHASE, "item_id": item, "at": hour_start + timedelta(seconds=rng.randrange(3600)),
             "user_id": user, "session_id": f"sess-{stamp}-direct-{n}", "event_id": f"demo-{order_id}",
             "properties": {"price": _PRODUCT[item][4], "currency": CURRENCY, "order_id": order_id},
         })
+    # Every event gets an id, so the hours written again are never written twice.
+    for index, event in enumerate(events):
+        event.setdefault("event_id", f"demo{client_id}-{stamp}-{index:05d}")
     return recs, events
 
 
@@ -265,12 +275,14 @@ def _hours_done(client_id: int, since: datetime) -> set[datetime]:
 
 
 def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
-    """Writes every hour of the last HISTORY_DAYS days that has no demo traffic yet, up to the
-    hour that just ended; deletes demo rows older than KEEP_DAYS. Returns the hours written, None
-    when another refresh is under way (the model must not be trained on half a history). An hour
-    that came out empty is generated again on the next run - deterministic, so it stays empty."""
+    """Writes every hour of the last HISTORY_DAYS days that has no demo traffic yet, and the last
+    RECENT_HOURS again, each up to `now` (rows already there are skipped: every recommendation and
+    event has an id); deletes demo rows older than KEEP_DAYS. Returns how many hours had no traffic
+    before, None when another refresh is under way (the model must not be trained on half a
+    history). An hour that came out empty is generated again next time - it stays empty."""
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    last = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    last = now.replace(minute=0, second=0, microsecond=0)
+    recent = last - timedelta(hours=RECENT_HOURS)
     origin = (last - timedelta(days=HISTORY_DAYS)).replace(hour=0)
     # A session-level lock, on a connection of its own held for the whole run.
     with db.engine.connect() as lock:
@@ -281,11 +293,13 @@ def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
             written = 0
             hour = origin
             while hour <= last:
-                if hour not in done:
+                if hour not in done or hour >= recent:
                     recs, events = generate_hour(hour, client_id)
+                    recs = [r for r in recs if r["created_at"] <= now]
+                    events = [e for e in events if e["at"] <= now]
                     if recs or events:
                         _write_hour(client_id, recs, events)
-                        written += 1
+                        written += hour not in done
                 hour += timedelta(hours=1)
             cutoff = now - timedelta(days=KEEP_DAYS)
             with db.SessionLocal() as session:
@@ -319,11 +333,16 @@ def seed_catalog(client_id: int) -> None:
     entries = [
         ItemImportEntry(item_id=pid, title=title, description=description, properties={
             "category": category, "brand": brand, "price": price, "currency": CURRENCY,
-            "image": f"{IMAGE_BASE}/{pid}.jpg", "url": f"https://foulee.example/produits/{pid.lower()}",
+            "image": f"{IMAGE_BASE}/{pid}.jpg", "url": f"https://{SHOPIFY_SHOP}/products/{pid.lower()}",
         })
         for pid, title, category, brand, price, description in PRODUCTS
     ]
     ingestion.upsert_items_batch(client_id, CATALOG, entries)
+
+
+# The order the console lists the placements in (newest first): the product page, the home page,
+# the cart, after the purchase.
+_DISPLAY_ORDER = ["pdp-vous-aimerez-aussi", "accueil-pour-vous", "panier-complementaire", "apres-achat"]
 
 
 def seed_placements(client_id: int) -> None:
@@ -339,6 +358,28 @@ def seed_placements(client_id: int) -> None:
             "slug": slug, "name": name, "context_type": context, "product_type": CATALOG, "limit": limit,
             "strategy": strategy, "signals": signals, "business_rules": {"exclude_current_item": context == "product_page"},
         }))
+    base = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    with db.SessionLocal() as session:
+        for rank, slug in enumerate(_DISPLAY_ORDER):
+            session.execute(text("UPDATE placements SET created_at = :at WHERE client_id = :c AND slug = :slug"),
+                            {"at": base - timedelta(minutes=rank), "c": client_id, "slug": slug})
+        session.commit()
+
+
+def seed_shopify(client_id: int) -> None:
+    """Tied to its made-up Shopify store, with the public key of the store's purchase pixel - what
+    the LIKYLY app for Shopify and the console's purchase-tracking panel set up on a real one."""
+    db.link_platform_shop(client_id, "shopify", SHOPIFY_SHOP)
+    if not any(k["name"] == PIXEL_KEY_NAME and not k.get("revoked_at") for k in db.list_site_public_keys(client_id)):
+        db.create_site_public_key(client_id, PIXEL_KEY_NAME)
+
+
+def reset_traffic(client_id: int) -> None:
+    """Deletes every recommendation and event of the demo workspace (the model history stays)."""
+    with db.SessionLocal() as session:
+        session.execute(text("DELETE FROM interactions WHERE client_id = :c"), {"c": client_id})
+        session.execute(text("DELETE FROM recommendations WHERE client_id = :c"), {"c": client_id})
+        session.commit()
 
 
 def prepare_workspace(client_id: int) -> None:
@@ -348,6 +389,7 @@ def prepare_workspace(client_id: int) -> None:
     db.set_client_read_only(client_id, True)
     seed_catalog(client_id)
     seed_placements(client_id)
+    seed_shopify(client_id)
     if refresh(client_id) is not None:
         retrain_if_due(client_id)
 
@@ -380,7 +422,8 @@ def ensure_account(email: str, password: str) -> str:
         if len(users) < 200:
             break
         page += 1
-    attributes = {"password": password, "email_confirm": True, "user_metadata": {"locale": "fr", "demo": True}}
+    attributes = {"password": password, "email_confirm": True,
+                  "user_metadata": {"locale": "fr", "demo": True, "first_name": "Paris", "last_name": "Running"}}
     if user_id is None:
         created = httpx.post(f"{url}/auth/v1/admin/users", headers=headers, json={"email": email, **attributes}, timeout=20)
         created.raise_for_status()
@@ -406,7 +449,7 @@ def ensure_workspace(supabase_user_id: str, email: str) -> int:
 # --- the hourly refresh, from the API process ------------------------------------------------
 
 _FIRST_DELAY_SECONDS = 90
-_EVERY_SECONDS = 3600
+_EVERY_SECONDS = 600
 
 
 def _hourly_loop() -> None:
@@ -416,7 +459,7 @@ def _hourly_loop() -> None:
             client_id = showroom_client_id()
             if client_id is not None and refresh(client_id) is not None:
                 retrain_if_due(client_id)
-        except Exception:  # never let the thread die: the next hour tries again
+        except Exception:  # never let the thread die: the next run tries again
             logger.exception("demo showroom refresh failed")
         time.sleep(_EVERY_SECONDS)
 
@@ -437,6 +480,7 @@ if __name__ == "__main__":
     sub = parser.add_subparsers(dest="command", required=True)
     setup = sub.add_parser("setup", help="create or repair the account, its workspace and its data")
     setup.add_argument("--email", required=True)
+    setup.add_argument("--reset-traffic", action="store_true", help="delete the demo traffic and generate it again")
     sub.add_parser("refresh", help="fill in the missing hours of traffic")
     args = parser.parse_args()
     db.init_db()
@@ -446,6 +490,8 @@ if __name__ == "__main__":
             sys.exit("Set DEMO_SHOWROOM_PASSWORD (8 characters or more)")
         user_id = ensure_account(args.email, password)
         client_id = ensure_workspace(user_id, args.email)
+        if args.reset_traffic:
+            reset_traffic(client_id)
         prepare_workspace(client_id)
         print({"supabase_user_id": user_id, "client_id": client_id})
     else:
