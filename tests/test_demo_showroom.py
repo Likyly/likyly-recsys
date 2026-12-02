@@ -121,7 +121,7 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
     assert pdp["business_rules"]["exclude_current_item"] is True
     assert db.get_client_self_by_id(client_id)["shopify_shop"] == demo_showroom.SHOPIFY_SHOP
     assert [k["name"] for k in db.list_site_public_keys(client_id)] == [demo_showroom.PIXEL_KEY_NAME]
-    assert db.catalog_labels(client_id) == {demo_showroom.CATALOG: demo_showroom.CATALOG_LABEL}
+    assert db.catalog_labels(client_id) == {demo_showroom.CATALOG: demo_showroom.CATALOG_LABEL, demo_showroom.SHORTS_CATALOG: demo_showroom.SHORTS_LABEL}
 
     now = datetime.now(timezone.utc)
     written = demo_showroom.refresh(client_id, now=now)
@@ -152,4 +152,9 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
     assert {row["placement"] for row in detail["by_placement"]} == {p[0] for p in demo_showroom.PLACEMENTS}
     assert all(item["title"] for item in detail["top_items"])
     usage = http.get("/clients/me/usage", headers=headers).json()
-    assert usage["product_count"] == len(demo_showroom.PRODUCTS)
+    assert usage["product_count"] == len(demo_showroom.PRODUCTS) + len(demo_showroom.SHORTS)
+    with db.SessionLocal() as session:  # the shorts are browsed and bought too: their model can train
+        shorts = dict(session.execute(text(
+            "SELECT event_type, count(*) FROM interactions WHERE client_id = :c AND product_type = :p GROUP BY event_type"
+        ), {"c": client_id, "p": demo_showroom.SHORTS_CATALOG}).all())
+    assert shorts.get(db.VIEW, 0) > 50 and shorts.get(db.PURCHASE, 0) > 0

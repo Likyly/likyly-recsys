@@ -83,6 +83,28 @@ PRODUCTS: list[tuple[str, str, str, str, float, str]] = [
     ("RUN-019", "Norvane Skystride Elite", "Compétition", "Norvane", 249.0, "Plaque carbone et mousse très légère pour les courses sur route."),
     ("RUN-020", "Norvane Balance 12", "Stabilité", "Norvane", 139.0, "Amorti équilibré et soutien médial pour les coureurs réguliers."),
 ]
+# The same store's second catalog, sent by the same Shopify app: sport shorts. Browsed and bought on
+# their own (no recommendation block yet), enough for its model to train.
+SHORTS_CATALOG = "shorts"
+SHORTS_LABEL = "Shorts de sport"
+SHORTS_IMAGE_BASE = "https://www.likyly.com/demo-data/shorts"
+SHORTS: list[tuple[str, str, str, str, float, str]] = [
+    ("SHO-001", "Aerolune Split Short", "Compétition", "Aerolune", 55.0, "Short fendu ultra-léger pour les courses rapides et les séances sur piste."),
+    ("SHO-002", "Aerolune Daily Short", "Entraînement", "Aerolune", 45.0, "Short d'entraînement polyvalent avec slip intégré et poche zippée."),
+    ("SHO-003", "Kestrow Tempo Short", "Entraînement", "Kestrow", 40.0, "Tissu respirant et ceinture plate, pour les footings du quotidien."),
+    ("SHO-004", "Kestrow Trail Short 2 en 1", "Trail", "Kestrow", 65.0, "Cuissard intégré et poches pour les gels, pensé pour les sorties nature."),
+    ("SHO-005", "Norvane Breeze Short", "Entraînement", "Norvane", 35.0, "Léger et sans couture gênante, un basique qui sèche vite."),
+    ("SHO-006", "Norvane Long Run Short", "Longue distance", "Norvane", 50.0, "Coupe plus longue et poches multiples pour emporter de quoi tenir sur la distance."),
+    ("SHO-007", "Tidemere Cuissard Court", "Longue distance", "Tidemere", 45.0, "Cuissard compressif qui évite les frottements sur marathon."),
+    ("SHO-008", "Tidemere Hybrid Short", "Trail", "Tidemere", 60.0, "Short ample sur cuissard, robuste pour les chemins."),
+    ("SHO-009", "Velarro Race Short", "Compétition", "Velarro", 50.0, "Short de compétition minimaliste, coupe fendue et ceinture fine."),
+    ("SHO-010", "Velarro Essential Short", "Entraînement", "Velarro", 30.0, "Le short simple et abordable pour courir toute l'année."),
+    ("SHO-011", "Aerolune Trail Cargo Short", "Trail", "Aerolune", 70.0, "Poches cargo et tissu déperlant pour les longues sorties en montagne."),
+    ("SHO-012", "Norvane Night Short", "Longue distance", "Norvane", 48.0, "Détails réfléchissants pour courir en sécurité tôt le matin ou le soir."),
+]
+_SHORT = {p[0]: p for p in SHORTS}
+_BASE_SHORTS_VIEWS_PER_DAY = 70
+
 _PRODUCT = {p[0]: p for p in PRODUCTS}
 _BY_CATEGORY: dict[str, list[str]] = {}
 for _p in PRODUCTS:
@@ -234,11 +256,47 @@ def generate_hour(hour_start: datetime, client_id: int = 0) -> tuple[list[dict],
     return recs, events
 
 
-def _write_hour(client_id: int, recs: list[dict], events: list[dict]) -> None:
-    items = db.resolve_internal_ids(client_id, CATALOG, db.KIND_ITEM, [e["item_id"] for e in events], create=True)
-    users = db.resolve_internal_ids(client_id, CATALOG, db.KIND_USER, [e["user_id"] for e in events if e.get("user_id")], create=True)
+def generate_shorts_hour(hour_start: datetime, client_id: int = 0) -> list[dict]:
+    """The shorts catalog's events of one hour: visitors browsing and buying shorts (views, add to
+    cart, purchases), the shoe buyers' tastes carrying over. Deterministic, like generate_hour."""
+    rng = random.Random(f"showroom-shorts-{hour_start.isoformat()}")
+    day_index = (hour_start.date() - _TREND_ORIGIN.date()).days
+    expected = _BASE_SHORTS_VIEWS_PER_DAY * _day_factor(day_index, hour_start.weekday()) * _HOURLY[hour_start.hour] / sum(_HOURLY)
+    visits = max(0, round(rng.gauss(expected, math.sqrt(expected) + 0.5)))
+    stamp = hour_start.strftime("%Y%m%d%H")
+    by_category: dict[str, list[str]] = {}
+    for short in SHORTS:
+        by_category.setdefault(short[2], []).append(short[0])
+    events: list[dict] = []
+    for n in range(visits):
+        identified = rng.random() < 0.45
+        user = rng.choice(USERS)[0] if identified else None
+        who = {"user_id": user, "session_id": f"sess-{stamp}-short-{n:03d}"}
+        category = rng.choice(list(by_category))
+        at = hour_start + timedelta(seconds=rng.randrange(3300))
+        for step, item in enumerate(_pick(rng, by_category[category], min(len(by_category[category]), rng.choice([1, 2, 3])), set())):
+            seen_at = at + timedelta(seconds=40 * step)
+            events.append({"type": db.VIEW, "item_id": item, "at": seen_at, **who})
+            # About 50 orders a month: with the shoes, the store stays near 70 % of the Pro plan's cap.
+            if rng.random() < 0.035:
+                events.append({"type": db.ADD_TO_CART, "item_id": item, "at": seen_at + timedelta(seconds=20), **who})
+                if rng.random() < 0.35:
+                    order_id = f"PR-{stamp}-short-{n:03d}-{step}"
+                    events.append({
+                        "type": db.PURCHASE, "item_id": item, "at": seen_at + timedelta(seconds=200), **who,
+                        "event_id": f"demo-{order_id}",
+                        "properties": {"price": _SHORT[item][4], "currency": CURRENCY, "order_id": order_id},
+                    })
+    for index, event in enumerate(events):
+        event.setdefault("event_id", f"demo{client_id}-short-{stamp}-{index:05d}")
+    return events
+
+
+def _write_hour(client_id: int, recs: list[dict], events: list[dict], catalog: str = CATALOG) -> None:
+    items = db.resolve_internal_ids(client_id, catalog, db.KIND_ITEM, [e["item_id"] for e in events], create=True)
+    users = db.resolve_internal_ids(client_id, catalog, db.KIND_USER, [e["user_id"] for e in events if e.get("user_id")], create=True)
     rows = [{
-        "client_id": client_id, "product_type": CATALOG, "event_type": e["type"], "work_id": items[e["item_id"]],
+        "client_id": client_id, "product_type": catalog, "event_type": e["type"], "work_id": items[e["item_id"]],
         "user_id": users[e["user_id"]] if e.get("user_id") else None, "session_id": e.get("session_id"),
         "quantity": e.get("quantity", 1), "occurred_at": e["at"], "event_id": e.get("event_id"),
         "recommendation_id": e.get("recommendation_id"), "placement": e.get("placement"),
@@ -275,6 +333,15 @@ def _hours_done(client_id: int, since: datetime) -> set[datetime]:
     return {row[0].astimezone(timezone.utc) for row in rows}
 
 
+def _shorts_hours_done(client_id: int, since: datetime) -> set[datetime]:
+    with db.SessionLocal() as session:
+        rows = session.execute(text(
+            "SELECT DISTINCT date_trunc('hour', occurred_at) FROM interactions"
+            " WHERE client_id = :client_id AND product_type = :catalog AND occurred_at >= :since"
+        ), {"client_id": client_id, "catalog": SHORTS_CATALOG, "since": since}).all()
+    return {row[0].astimezone(timezone.utc) for row in rows}
+
+
 def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
     """Writes every hour of the last HISTORY_DAYS days that has no demo traffic yet, and the last
     RECENT_HOURS again, each up to `now` (rows already there are skipped: every recommendation and
@@ -291,6 +358,7 @@ def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
             return None
         try:
             done = _hours_done(client_id, origin)
+            shorts_done = _shorts_hours_done(client_id, origin)
             written = 0
             hour = origin
             while hour <= last:
@@ -301,6 +369,10 @@ def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
                     if recs or events:
                         _write_hour(client_id, recs, events)
                         written += hour not in done
+                if hour not in shorts_done or hour >= recent:
+                    shorts = [e for e in generate_shorts_hour(hour, client_id) if e["at"] <= now]
+                    if shorts:
+                        _write_hour(client_id, [], shorts, catalog=SHORTS_CATALOG)
                 hour += timedelta(hours=1)
             cutoff = now - timedelta(days=KEEP_DAYS)
             with db.SessionLocal() as session:
@@ -313,19 +385,26 @@ def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
 
 
 def retrain_if_due(client_id: int, now: Optional[datetime] = None) -> bool:
-    """One automatic training a day, as a busy shop gets - the model page shows a living history."""
+    """One automatic training a day per catalog, as a busy shop gets - the model page shows a
+    living history. True when at least one catalog was trained."""
     now = now or datetime.now(timezone.utc)
-    latest = db.get_latest_model_version(client_id, CATALOG)
-    trained_at = (latest or {}).get("trained_at")
-    if trained_at and now - trained_at < timedelta(hours=23):
-        return False
-    from modelData import train_and_maybe_promote_model
-    # The first training searches its settings (a few minutes); the daily ones reuse the live
-    # version's, which takes seconds.
-    active = db.get_active_model_version(client_id, CATALOG)
-    settings = {key: active[key] for key in ("factors", "regularization", "iterations")} if active else {}
-    train_and_maybe_promote_model(CATALOG, client_id=client_id, triggered_by=db.AUTO, **settings)
-    return True
+    trained = False
+    for catalog in (CATALOG, SHORTS_CATALOG):
+        latest = db.get_latest_model_version(client_id, catalog)
+        trained_at = (latest or {}).get("trained_at")
+        if trained_at and now - trained_at < timedelta(hours=23):
+            continue
+        from modelData import train_and_maybe_promote_model
+        # The first training searches its settings (a few minutes); the daily ones reuse the live
+        # version's, which takes seconds.
+        active = db.get_active_model_version(client_id, catalog)
+        settings = {key: active[key] for key in ("factors", "regularization", "iterations")} if active else {}
+        try:
+            train_and_maybe_promote_model(catalog, client_id=client_id, triggered_by=db.AUTO, **settings)
+            trained = True
+        except Exception:
+            logger.exception("demo showroom: training %s failed", catalog)
+    return trained
 
 
 def seed_catalog(client_id: int) -> None:
@@ -340,6 +419,15 @@ def seed_catalog(client_id: int) -> None:
     ]
     ingestion.upsert_items_batch(client_id, CATALOG, entries)
     db.save_catalog(client_id, CATALOG, CATALOG_LABEL)
+    shorts = [
+        ItemImportEntry(item_id=pid, title=title, description=description, properties={
+            "category": category, "brand": brand, "price": price, "currency": CURRENCY,
+            "image": f"{SHORTS_IMAGE_BASE}/{pid}.svg", "url": f"https://{SHOPIFY_SHOP}/products/{pid.lower()}",
+        })
+        for pid, title, category, brand, price, description in SHORTS
+    ]
+    ingestion.upsert_items_batch(client_id, SHORTS_CATALOG, shorts)
+    db.save_catalog(client_id, SHORTS_CATALOG, SHORTS_LABEL)
 
 
 # The order the console lists the placements in (newest first): the product page, the home page,

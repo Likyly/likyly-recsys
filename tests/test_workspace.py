@@ -386,6 +386,13 @@ class TestPlacements:
         admin = http.get("/placements/pdp-related/health", headers=workspace["secret"]).json()
         assert next(c for c in admin["checks"] if c["name"] == "recommendations_requested")["message"] == "not received in the window"
 
+    def test_a_block_is_deleted_from_the_console(self, http, workspace):
+        self._create(http, workspace["secret"])
+        response = http.delete("/clients/me/placements/pdp-related", headers=workspace["auth"])
+        assert response.status_code == 200, response.text
+        assert http.get("/clients/me/placements", headers=workspace["auth"]).json() == []
+        assert http.delete("/clients/me/placements/pdp-related", headers=workspace["auth"]).status_code == 404
+
     def test_health_for_an_unknown_slug_is_404(self, http, workspace):
         assert http.get("/clients/me/placements/does-not-exist/health", headers=workspace["auth"]).status_code == 404
 

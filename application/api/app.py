@@ -1060,6 +1060,18 @@ async def update_my_placement(
     except placement_service.ValidationError as error:
         raise HTTPException(status_code=422, detail=str(error))
 
+@app.delete("/clients/me/placements/{slug}", tags=["selfServiceClient"], response_model=Message, summary="Delete a placement", responses=_errors(401, 404))
+async def delete_my_placement(slug: str, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """Deletes the block from LIKYLY - the "Supprimer" of the console's Recommandations list. The
+    site's calls for it then get an empty answer: the block shows nothing. Turning it off (PATCH
+    {"enabled": false}) is the reversible alternative."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    try:
+        placement_service.delete_placement(client_id, slug)
+    except placement_service.NotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    return {"message": f"Placement '{slug}' deleted"}
+
 @app.post("/clients/me/placements/cache/purge", tags=["selfServiceClient"], response_model=CachePurged, summary="Empty the recommendation cache (all placements)", responses=_errors(401, 404))
 async def purge_my_recommendation_cache(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
     """The console's "Vider le cache" for the whole workspace - same as POST /placements/cache/purge."""
