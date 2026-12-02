@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 import pytest
+from sqlalchemy import text
 
 import app as app_module
 import db
@@ -105,6 +106,10 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
     written = demo_showroom.refresh(client_id, now=now)
     assert written > 48
     assert demo_showroom.refresh(client_id, now=now) == 0
+    with db.engine.connect() as other:  # another refresh under way: nothing done, and it says so
+        other.execute(text("SELECT pg_advisory_lock(:key)"), {"key": demo_showroom._LOCK_KEY})
+        assert demo_showroom.refresh(client_id, now=now) is None
+        other.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": demo_showroom._LOCK_KEY})
     assert demo_showroom.showroom_client_id() is not None
 
     monkeypatch.setattr(app_module, "_decode_supabase_jwt", lambda authorization: {"sub": sub, "email": "demo-shop@example.com"})

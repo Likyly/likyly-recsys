@@ -264,17 +264,18 @@ def _hours_done(client_id: int, since: datetime) -> set[datetime]:
     return {row[0].astimezone(timezone.utc) for row in rows}
 
 
-def refresh(client_id: int, now: Optional[datetime] = None) -> int:
+def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
     """Writes every hour of the last HISTORY_DAYS days that has no demo traffic yet, up to the
-    hour that just ended; deletes demo rows older than KEEP_DAYS. Returns the hours written. An
-    hour that came out empty is generated again on the next run - deterministic, so it stays empty."""
+    hour that just ended; deletes demo rows older than KEEP_DAYS. Returns the hours written, None
+    when another refresh is under way (the model must not be trained on half a history). An hour
+    that came out empty is generated again on the next run - deterministic, so it stays empty."""
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     last = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
     origin = (last - timedelta(days=HISTORY_DAYS)).replace(hour=0)
     # A session-level lock, on a connection of its own held for the whole run.
     with db.engine.connect() as lock:
         if not lock.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": _LOCK_KEY}).scalar():
-            return 0
+            return None
         try:
             done = _hours_done(client_id, origin)
             written = 0
@@ -347,8 +348,8 @@ def prepare_workspace(client_id: int) -> None:
     db.set_client_read_only(client_id, True)
     seed_catalog(client_id)
     seed_placements(client_id)
-    refresh(client_id)
-    retrain_if_due(client_id)
+    if refresh(client_id) is not None:
+        retrain_if_due(client_id)
 
 
 # --- the account (Supabase Auth) -------------------------------------------------------------
@@ -413,8 +414,7 @@ def _hourly_loop() -> None:
     while True:
         try:
             client_id = showroom_client_id()
-            if client_id is not None:
-                refresh(client_id)
+            if client_id is not None and refresh(client_id) is not None:
                 retrain_if_due(client_id)
         except Exception:  # never let the thread die: the next hour tries again
             logger.exception("demo showroom refresh failed")
@@ -452,4 +452,5 @@ if __name__ == "__main__":
         showroom = showroom_client_id()
         if showroom is None:
             sys.exit("No demo showroom workspace yet: run setup first")
-        print({"client_id": showroom, "hours_written": refresh(showroom), "retrained": retrain_if_due(showroom)})
+        written = refresh(showroom)
+        print({"client_id": showroom, "hours_written": written, "retrained": written is not None and retrain_if_due(showroom)})
