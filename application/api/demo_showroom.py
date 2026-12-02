@@ -343,6 +343,7 @@ def seed_catalog(client_id: int) -> None:
 # The order the console lists the placements in (newest first): the product page, the home page,
 # the cart, after the purchase.
 _DISPLAY_ORDER = ["pdp-vous-aimerez-aussi", "accueil-pour-vous", "panier-complementaire", "apres-achat"]
+PINNED_ON_PRODUCT_PAGES = ["RUN-015", "RUN-003"]  # the new carbon racer, the best-selling trainer
 
 
 def seed_placements(client_id: int) -> None:
@@ -358,6 +359,14 @@ def seed_placements(client_id: int) -> None:
             "slug": slug, "name": name, "context_type": context, "product_type": CATALOG, "limit": limit,
             "strategy": strategy, "signals": signals, "business_rules": {"exclude_current_item": context == "product_page"},
         }))
+    # The product page block puts two products forward, so the console shows what that looks like.
+    from schemas import PlacementUpdate
+    pdp = db.get_placement(client_id, "pdp-vous-aimerez-aussi")
+    rules = (pdp or {}).get("business_rules") or {}
+    if pdp is not None and not rules.get("pinned_item_ids"):
+        placement_service.update_placement(client_id, "pdp-vous-aimerez-aussi", PlacementUpdate.model_validate(
+            {"business_rules": {**rules, "pinned_item_ids": PINNED_ON_PRODUCT_PAGES}}
+        ))
     base = datetime(2026, 9, 1, tzinfo=timezone.utc)
     with db.SessionLocal() as session:
         for rank, slug in enumerate(_DISPLAY_ORDER):

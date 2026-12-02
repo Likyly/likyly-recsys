@@ -116,6 +116,9 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
     demo_showroom.seed_shopify(client_id)
     demo_showroom.seed_shopify(client_id)
     assert [p["slug"] for p in db.list_placements(client_id)] == demo_showroom._DISPLAY_ORDER
+    pdp = db.get_placement(client_id, "pdp-vous-aimerez-aussi")
+    assert pdp["business_rules"]["pinned_item_ids"] == demo_showroom.PINNED_ON_PRODUCT_PAGES
+    assert pdp["business_rules"]["exclude_current_item"] is True
     assert db.get_client_self_by_id(client_id)["shopify_shop"] == demo_showroom.SHOPIFY_SHOP
     assert [k["name"] for k in db.list_site_public_keys(client_id)] == [demo_showroom.PIXEL_KEY_NAME]
 
