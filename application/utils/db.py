@@ -1766,11 +1766,14 @@ def count_orders_since(client_id: int, since: datetime) -> int:
     """Orders this workspace sent LIKYLY since `since` - what monthly_order_limit counts. A
     purchase event is one product line, so lines are grouped by properties.order_id (what the
     Shopify app, the WordPress plugin and the SDKs send); a purchase without one counts with the
-    other lines of the same visitor in the same minute."""
+    other lines of the same visitor in the same minute. A test order (properties.test = true:
+    the Shopify app marks the orders paid with Shopify's test gateway) is kept but never counted,
+    as the Shopify app counts."""
     sql = text(
         "SELECT COUNT(DISTINCT COALESCE(i.properties->>'order_id', "
         "  COALESCE(i.user_id::text, i.session_id, i.id::text) || '@' || date_trunc('minute', i.occurred_at)::text)) "
-        "FROM interactions i WHERE i.client_id = :client_id AND i.event_type = 'purchase' AND i.occurred_at >= :since"
+        "FROM interactions i WHERE i.client_id = :client_id AND i.event_type = 'purchase' AND i.occurred_at >= :since "
+        "AND NOT COALESCE(i.properties @> '{\"test\": true}'::jsonb, false)"
     )
     with SessionLocal() as session:
         return int(session.execute(sql, {"client_id": client_id, "since": since}).scalar() or 0)
@@ -2147,8 +2150,24 @@ def insert_interactions(rows: list[dict[str, Any]]) -> int:
         )
         .returning(InteractionModel.id)
     )
+    # A test order's purchase (properties.test = true) may arrive after the same event_id came
+    # unmarked - the Shopify pixel sends a purchase before the app's order webhook, which alone
+    # knows the order was a test: the mark is copied onto the row already recorded.
+    test_ids = sorted({
+        (row["client_id"], row["event_id"]) for row in rows
+        if row.get("event_id") and isinstance(row.get("properties"), dict) and row["properties"].get("test") is True
+    })
     with SessionLocal() as session:
         inserted = len(session.execute(statement).all())
+        for client_id, event_id in test_ids:
+            session.execute(
+                text(
+                    "UPDATE interactions SET properties = COALESCE(properties, '{}'::jsonb) || '{\"test\": true}'::jsonb "
+                    "WHERE client_id = :client_id AND event_id = :event_id "
+                    "AND NOT COALESCE(properties @> '{\"test\": true}'::jsonb, false)"
+                ),
+                {"client_id": client_id, "event_id": event_id},
+            )
         session.commit()
         return inserted
 

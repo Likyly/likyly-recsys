@@ -2669,7 +2669,7 @@
         "type": "object"
       },
       "ClientUsageSummary": {
-        "description": "Account-wide (not per-product_type) quota numbers for the self-service dashboard -\nseparate from ModelStatus, which is inherently scoped to one product_type. Backs the\nworkspace view: how many catalogs/products this account has connected/pushed, and how\nmany its plan allows - free is 50 orders a month / 1 catalog / 1 data source, Pro raises\nthem. `order_count` is the orders sent to LIKYLY this calendar month (UTC); past\n`order_limit` nothing is cut, Pro is just needed.",
+        "description": "Account-wide (not per-product_type) quota numbers for the self-service dashboard -\nseparate from ModelStatus, which is inherently scoped to one product_type. Backs the\nworkspace view: how many catalogs/products this account has connected/pushed, and how\nmany its plan allows - free is 50 orders a month / 1 catalog / 1 data source, Pro raises\nthem. `order_count` is the orders sent to LIKYLY this calendar month (UTC), test orders\n(properties.test) left out; past `order_limit` nothing is cut, Pro is just needed.",
         "properties": {
           "data_source_count": {
             "title": "Data Source Count",
@@ -3547,7 +3547,7 @@
           },
           "properties": {
             "additionalProperties": true,
-            "description": "Free-form JSON stored with the event and never interpreted: price, currency, order_id, revenue, any tenant-specific field.",
+            "description": "Free-form JSON stored with the event: price, currency, order_id, revenue, any tenant-specific field. One key is read: `test: true` on a purchase marks a test order (a test payment), recorded but not counted in the plan's monthly orders - also when it repeats the event_id of a purchase already recorded.",
             "examples": [
               {
                 "currency": "EUR",
@@ -3796,7 +3796,7 @@
           },
           "properties": {
             "additionalProperties": true,
-            "description": "Free-form JSON stored with the event and never interpreted: price, currency, order_id, revenue, any tenant-specific field.",
+            "description": "Free-form JSON stored with the event: price, currency, order_id, revenue, any tenant-specific field. One key is read: `test: true` on a purchase marks a test order (a test payment), recorded but not counted in the plan's monthly orders - also when it repeats the event_id of a purchase already recorded.",
             "examples": [
               {
                 "currency": "EUR",

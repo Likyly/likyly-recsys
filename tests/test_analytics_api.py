@@ -305,3 +305,32 @@ def test_orders_this_month_group_the_lines_of_one_order(http, seeded):
     buy(items[1], "s-3")
     assert db.count_orders_since(seeded.client_id, start) == before + 3
     assert http.get("/analytics/plan", headers=seeded.secret).json()["usage"]["order_count"] == before + 3
+
+
+def test_test_orders_are_recorded_but_not_counted(http, seeded):
+    """A purchase marked properties.test (a test payment) is kept but left out of the monthly
+    orders - also when the mark comes with a repeat of an event_id already recorded unmarked (the
+    Shopify pixel's purchase arrives before the app's order webhook, which alone knows it's a test)."""
+    start = db.month_start()
+    before = db.count_orders_since(seeded.client_id, start)
+    item = http.get("/items", params=Q, headers=seeded.secret).json()[0]["item_id"]
+
+    def buy(event_id, order, **extra):
+        payload = {"item_id": item, "session_id": f"shopify_order_{order}", "event_id": event_id,
+                   "properties": {"price": 10.0, "order_id": order, **extra}}
+        response = http.post("/events/purchase", headers=seeded.public, params=Q, json=payload)
+        assert response.status_code == 200
+        return response.json()
+
+    buy(f"purchase_T1_{uuid.uuid4().hex[:6]}", "T1", test=True)
+    assert db.count_orders_since(seeded.client_id, start) == before
+
+    pixel_first = f"purchase_T2_{uuid.uuid4().hex[:6]}"
+    buy(pixel_first, "T2")
+    assert db.count_orders_since(seeded.client_id, start) == before + 1
+    assert buy(pixel_first, "T2", test=True)["duplicate"] is True
+    assert db.count_orders_since(seeded.client_id, start) == before
+
+    buy(f"purchase_R1_{uuid.uuid4().hex[:6]}", "R1", test=False)
+    assert db.count_orders_since(seeded.client_id, start) == before + 1
+    assert http.get("/analytics/plan", headers=seeded.secret).json()["usage"]["order_count"] == before + 1

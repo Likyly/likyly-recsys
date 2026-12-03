@@ -440,7 +440,7 @@ class Event(BaseModel):
     occurred_at: Optional[datetime] = Field(default=None, description="When it happened (ISO 8601). Defaults to the server's time; a time without a zone is read as UTC.", examples=["2026-09-24T10:30:00Z"])
     properties: dict[str, Any] = Field(
         default_factory=dict,
-        description="Free-form JSON stored with the event and never interpreted: price, currency, order_id, revenue, any tenant-specific field.",
+        description="Free-form JSON stored with the event: price, currency, order_id, revenue, any tenant-specific field. One key is read: `test: true` on a purchase marks a test order (a test payment), recorded but not counted in the plan's monthly orders - also when it repeats the event_id of a purchase already recorded.",
         examples=[{"price": 129.90, "currency": "EUR", "order_id": "ORD-123"}],
     )
     event_id: Optional[str] = Field(default=None, min_length=1, max_length=255, description="Optional idempotency key, unique per account: replaying an event with an already-seen event_id records nothing and returns `duplicate: true`. Recommended on purchases.", examples=["evt_customer_1234"])
@@ -612,8 +612,8 @@ class ClientUsageSummary(BaseModel):
     separate from ModelStatus, which is inherently scoped to one product_type. Backs the
     workspace view: how many catalogs/products this account has connected/pushed, and how
     many its plan allows - free is 50 orders a month / 1 catalog / 1 data source, Pro raises
-    them. `order_count` is the orders sent to LIKYLY this calendar month (UTC); past
-    `order_limit` nothing is cut, Pro is just needed."""
+    them. `order_count` is the orders sent to LIKYLY this calendar month (UTC), test orders
+    (properties.test) left out; past `order_limit` nothing is cut, Pro is just needed."""
     plan: str
     product_count: int
     product_limit: Optional[int] = None
