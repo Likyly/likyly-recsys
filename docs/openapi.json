@@ -1825,7 +1825,7 @@
         "type": "object"
       },
       "AnalyticsSummaryOut": {
-        "description": "Always available on any plan - the Free tier's whole view. `start`/`end` reflect the\nwindow the server actually used (clamped to the caller's plan), not necessarily what was\nasked for.",
+        "description": "The headline numbers, on every plan (the detail - revenue, trend, per block, top products -\nis on every plan too; the plan only sets how far back: Free 30 days, Pro 90). `start`/`end`\nreflect the window the server actually used (clamped to the caller's plan), not necessarily\nwhat was asked for.",
         "properties": {
           "clicks": {
             "title": "Clicks",
@@ -4842,7 +4842,7 @@
         "type": "object"
       },
       "ModelStatus": {
-        "description": "Everything a client dashboard needs to show \"your model\" in one call: which\nversion is live and how it got there, plus today's quota usage - so a free-tier\nclient can see clearly why a training run was refused or an auto-retrain skipped,\nrather than just noticing nothing changed.",
+        "description": "Everything a client dashboard needs to show \"your model\" in one call: which\nversion is live and how it got there, plus today's quota usage - so a client at its\nplan's cap can see clearly why a training run was refused or an auto-retrain skipped,\nrather than just noticing nothing changed.",
         "properties": {
           "active_version": {
             "anyOf": [
@@ -14635,7 +14635,7 @@
         ]
       },
       "put": {
-        "description": "Edits one item from the \"Catalogue\" browser - same idempotent create-or-replace semantics\nas PUT /items/{item_id} (the secret-key equivalent this mirrors), the whole item is the body.\nA brand-new item here also counts against the free plan's product cap, same as any other\nwrite path - see PlanLimitError below.",
+        "description": "Edits one item from the \"Catalogue\" browser - same idempotent create-or-replace semantics\nas PUT /items/{item_id} (the secret-key equivalent this mirrors), the whole item is the body.\nA brand-new item here also counts against the product guard (50,000 per workspace, the same\non every plan), same as any other write path - see PlanLimitError below.",
         "operationId": "upsert_my_index_item",
         "parameters": [
           {
@@ -18022,7 +18022,7 @@
     },
     "/data-sources/{data_source_id}/sync": {
       "post": {
-        "description": "Queues a sync as a background job and returns immediately with a `SyncRun` in status\n\"running\" - poll it (or the latest of get_sync_status) for completion. Falls back to a\nfull sync if the source doesn't support incremental. Rate-limited: at least\n`SYNC_COOLDOWN_SECONDS` since this source's last sync attempt, and (on the free plan) a\ndaily cap - re-triggering faster than that returns 429, not a queued job.",
+        "description": "Queues a sync as a background job and returns immediately with a `SyncRun` in status\n\"running\" - poll it (or the latest of get_sync_status) for completion. Falls back to a\nfull sync if the source doesn't support incremental. Rate-limited: at least\n`SYNC_COOLDOWN_SECONDS` since this source's last sync attempt, and the plan's daily cap per\nsource (`manual_sync_daily_limit`: Free 1, Pro 24) - re-triggering faster than that returns\n429, not a queued job.",
         "operationId": "sync_data_source",
         "parameters": [
           {
@@ -20953,7 +20953,7 @@
     },
     "/items/import": {
       "post": {
-        "description": "Batch upsert of up to 1000 items in one call - each entry behaves exactly like\n`PUT /items/{item_id}`. An entry that fails (e.g. the free plan's item cap) is reported in\n`errors` without failing the others. For a spreadsheet, the account page has a CSV\nimport. Secret key only.",
+        "description": "Batch upsert of up to 1000 items in one call - each entry behaves exactly like\n`PUT /items/{item_id}`. An entry that fails (e.g. past the 50,000-product guard) is reported in\n`errors` without failing the others. For a spreadsheet, the account page has a CSV\nimport. Secret key only.",
         "operationId": "items_import",
         "parameters": [
           {
@@ -21272,7 +21272,7 @@
         "x-required-key": "secret"
       },
       "put": {
-        "description": "Idempotent upsert: the body is the whole item, sent as often as you like. `201` when\nthe item was created, `200` when an existing one was replaced. Only `title` is required;\n`description` and `properties.category` feed content-based similarity. Secret key only.\nOnly brand-new items count against a free plan's item cap.",
+        "description": "Idempotent upsert: the body is the whole item, sent as often as you like. `201` when\nthe item was created, `200` when an existing one was replaced. Only `title` is required;\n`description` and `properties.category` feed content-based similarity. Secret key only.\nOnly brand-new items count against the product guard (50,000 per workspace, the same on every plan).",
         "operationId": "items_upsert",
         "parameters": [
           {

@@ -195,8 +195,9 @@ def sync_data_source(data_source_id: int, payload: SyncTriggerRequest, backgroun
     """Queues a sync as a background job and returns immediately with a `SyncRun` in status
     "running" - poll it (or the latest of get_sync_status) for completion. Falls back to a
     full sync if the source doesn't support incremental. Rate-limited: at least
-    `SYNC_COOLDOWN_SECONDS` since this source's last sync attempt, and (on the free plan) a
-    daily cap - re-triggering faster than that returns 429, not a queued job."""
+    `SYNC_COOLDOWN_SECONDS` since this source's last sync attempt, and the plan's daily cap per
+    source (`manual_sync_daily_limit`: Free 1, Pro 24) - re-triggering faster than that returns
+    429, not a queued job."""
     try:
         run = service.trigger_sync(client_id, data_source_id, payload.mode)
     except service.NotFoundError as error:

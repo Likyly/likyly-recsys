@@ -73,9 +73,10 @@ def test_request_is_stored_and_emailed_to_the_team(http, account, mailbox):
     for expected in [
         "https://acme-store.example", "E-commerce", "Vente de chaussures de running en ligne.", "Camille Martin (CTO)",
         "10 000 à 100 000", "2 à 5 catalogues", "Toutes les heures", "En production, trafic établi", "On veut un index par pays.",
-        "Workspace : (nom non défini)", "Identifiant : li_0123456789abcdef (#", "Plan actuel : free", "Catalogues : 0 / 1", "Sources de données : 0 / 1", "Produits : 0 / 50",
+        "Workspace : (nom non défini)", "Identifiant : li_0123456789abcdef (#", "Plan actuel : free", "Catalogues : 0 / 1", "Sources de données : 0 / 1", "Produits : 0\n",
     ]:
         assert expected in body, expected
+    assert "Produits : 0 /" not in body, "the product guard is the same on every plan: just the count"
 
     row = stored_request(account["client_id"])
     assert row.emailed_at is not None and row.email_error is None
@@ -208,6 +209,36 @@ class TestIndexLimit:
         tenant = make_tenant(plan=db.PLAN_UNLIMITED)
         for name in ("a", "b", "c"):
             assert http.put("/items/x", params={"data_product_type": name}, headers=tenant.secret, json={"title": "t"}).status_code == 201
+
+
+class TestTrainingLimits:
+    """The daily training caps speak like every other limit: the workspace's real plan, the upgrade link."""
+
+    @pytest.mark.parametrize("plan, says", [(db.PLAN_FREE, "Free plan limit reached: 1 manual training run(s) per day"), (db.PLAN_PRO, "Pro plan limit reached: 5 manual training run(s) per day")])
+    def test_manual_training_cap(self, api, monkeypatch, plan, says):
+        from fastapi import BackgroundTasks, HTTPException
+        tenant = make_tenant(plan=plan)
+        monkeypatch.setattr(api, "model_available", lambda *_: True)
+        monkeypatch.setattr(api, "count_trainings_today", lambda *_: 99)
+        with pytest.raises(HTTPException) as refused:
+            api.trigger_manual_training(tenant.client_id, "shoes", BackgroundTasks())
+        assert refused.value.status_code == 429
+        assert says in refused.value.detail and db.UPGRADE_URL in refused.value.detail
+
+    @pytest.mark.parametrize("plan, says", [(db.PLAN_FREE, "Free plan limit reached: 1 automatic retrain(s) per day"), (db.PLAN_PRO, "Pro plan limit reached: 5 automatic retrain(s) per day")])
+    def test_automatic_retrain_cap(self, api, monkeypatch, plan, says):
+        from fastapi import BackgroundTasks
+        tenant = make_tenant(plan=plan)
+        monkeypatch.setattr(api, "AUTO_RETRAIN_INTERACTION_THRESHOLD", 1)
+        monkeypatch.setattr(api, "count_interactions_since", lambda *_: 60)
+        monkeypatch.setattr(api, "count_trainings_today", lambda *_: 99)
+        key = (tenant.client_id, "shoes")
+        try:
+            api.maybe_trigger_auto_retrain(tenant.client_id, "shoes", BackgroundTasks())
+            skip = api._auto_retrain_skips[key]
+            assert skip["plan"] == plan and says in skip["reason"] and "60 new interactions are waiting" in skip["reason"]
+        finally:
+            api._auto_retrain_skips.pop(key, None)
 
 
 def test_the_email_shows_the_display_name_once_the_owner_has_set_one(http, account, mailbox):

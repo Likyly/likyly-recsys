@@ -28,8 +28,9 @@ export const MEANING = {
   purchases: "purchases of a product clicked in a block",
 };
 
-/** What Pro adds, said once on a plan without it. */
-export const PRO_EXTRAS = ["up to 90 days of history", "the day-by-day trend", "the products recommendations worked best on"];
+/** What Pro adds to the analytics, said once on the Free plan: only the longer history - every
+ * plan has the trend, the per-block revenue and the top products. */
+export const PRO_EXTRAS = ["up to 90 days of history"];
 
 /**
  * Returns { ok: true, report } or { ok: false, text, hint } - never throws.
@@ -101,9 +102,8 @@ export async function readImpact({ dir, days, fetchImpl = fetch, now = new Date(
     if (detail) {
       report.trend = trend?.ok ? trend.data.timeseries ?? [] : [];
       report.topItems = items?.ok ? (items.data.items ?? []).map(({ item_id, title, recommended, impressions, clicks, ctr, purchases: bought, revenue: earned }) => ({ itemId: item_id, title, recommended, impressions, clicks, ctr, purchases: bought, revenue: earned })) : [];
-    } else {
-      report.proExtras = PRO_EXTRAS;
     }
+    if (report.plan === "free") report.proExtras = PRO_EXTRAS;
     report.signals = signals(report);
     return { ok: true, report };
   } catch {

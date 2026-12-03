@@ -1026,24 +1026,25 @@ test("preview command from an assistant (no terminal): the command to run, no wi
 
 import { formatImpact, readImpact } from "../src/impact.mjs";
 
-/** The analytics API as LIKYLY answers it, for a plan. */
+/** The analytics API as LIKYLY answers it, for a plan: every plan has the detail (trend, top
+ * products), Free keeps 30 days of history and Pro 90. */
 function analyticsApi(plan) {
   const pro = plan === "pro";
   const calls = [];
   const routes = {
-    "/analytics/plan": [200, { plan, plan_name: pro ? "Pro" : "Free", limits: { analytics_window_days: pro ? 90 : 7, analytics_detail: pro }, upgrade_url: "https://likyly.com/account/upgrade" }],
-    "/analytics/summary": [200, { start: "2026-11-10", end: "2026-11-16", window_days: 7, recommendations_served: 8, impressions: 40, clicks: 4, ctr: 0.1 }],
-    "/analytics/placements": [200, { placements: [
+    "/analytics/plan": () => [200, { plan, plan_name: pro ? "Pro" : "Free", limits: { analytics_window_days: pro ? 90 : 30, analytics_detail: true }, upgrade_url: "https://likyly.com/account/upgrade" }],
+    "/analytics/summary": (q) => [200, { start: q.get("start"), end: q.get("end"), window_days: Math.round((Date.parse(q.get("end")) - Date.parse(q.get("start"))) / 86400000) + 1, recommendations_served: 8, impressions: 40, clicks: 4, ctr: 0.1 }],
+    "/analytics/placements": () => [200, { placements: [
       { placement: "pdp-you-may-also-like", recommendations_served: 4, impressions: 40, clicks: 4, ctr: 0.1, purchases: 1, revenue: 49.9 },
       { placement: "pdp-related-2", recommendations_served: 4, impressions: 0, clicks: 0, ctr: 0, purchases: 0, revenue: 0 },
     ] }],
-    "/analytics/detail": pro ? [200, { timeseries: [{ date: "2026-11-16", recommendations_served: 8 }], revenue: { purchases: 1, revenue: 49.9 } }] : [403, { detail: "Free plan limit reached" }],
-    "/analytics/items": pro ? [200, { items: [{ item_id: "1551", title: "2001", recommended: 3, impressions: 10, clicks: 2, ctr: 0.2, purchases: 1, revenue: 49.9 }] }] : [403, { detail: "Free plan limit reached" }],
+    "/analytics/detail": () => [200, { timeseries: [{ date: "2026-11-16", recommendations_served: 8 }], revenue: { purchases: 1, revenue: 49.9 } }],
+    "/analytics/items": () => [200, { items: [{ item_id: "1551", title: "2001", recommended: 3, impressions: 10, clicks: 2, ctr: 0.2, purchases: 1, revenue: 49.9 }] }],
   };
   const fetchImpl = async (url, init) => {
-    const { pathname, search } = new URL(url);
+    const { pathname, search, searchParams } = new URL(url);
     calls.push({ path: pathname, search, key: init.headers["X-API-Key"] });
-    const [status, data] = routes[pathname] ?? [404, {}];
+    const [status, data] = routes[pathname]?.(searchParams) ?? [404, {}];
     return { status, ok: status < 300, json: async () => data };
   };
   return { calls, fetchImpl };
@@ -1052,18 +1053,19 @@ function analyticsApi(plan) {
 const KEYED = { ".likyly/credentials.env": "# Account: dev@example.com\nLIKYLY_DEVELOPER_KEY=lk_dev\n" };
 const NOW = new Date("2026-11-16T12:00:00Z");
 
-test("impact, Free plan: totals and blocks over 7 days, the Pro-only detail never asked", async () => {
+test("impact, Free plan: totals, blocks, trend and top products over 30 days; Pro only adds the longer history", async () => {
   const { calls, fetchImpl } = analyticsApi("free");
-  const r = await readImpact({ dir: project(KEYED), days: 30, fetchImpl, now: NOW });
+  const r = await readImpact({ dir: project(KEYED), days: 60, fetchImpl, now: NOW });
   assert.equal(r.ok, true, r.text);
   const { report } = r;
-  assert.deepEqual(report.window, { start: "2026-11-10", end: "2026-11-16", days: 7, maxDays: 7, asked: 30 });
+  assert.deepEqual(report.window, { start: "2026-10-18", end: "2026-11-16", days: 30, maxDays: 30, asked: 60 });
   assert.ok(calls.every((c) => c.key === "lk_dev"));
-  assert.ok(calls.some((c) => c.path === "/analytics/summary" && c.search === "?start=2026-11-10&end=2026-11-16"), "the window is capped before asking");
-  assert.ok(!calls.some((c) => c.path === "/analytics/detail" || c.path === "/analytics/items"), "no 403 on purpose");
+  assert.ok(calls.some((c) => c.path === "/analytics/summary" && c.search === "?start=2026-10-18&end=2026-11-16"), "the window is capped before asking");
+  assert.ok(calls.some((c) => c.path === "/analytics/detail") && calls.some((c) => c.path === "/analytics/items"), "the detail is on the Free plan too");
   assert.deepEqual(report.totals, { served: 8, impressions: 40, clicks: 4, ctr: 0.1, purchases: 1, revenue: 49.9, clickToPurchase: 0.25, seenPerServed: 5 });
-  assert.equal(report.trend, undefined);
-  assert.ok(report.proExtras.includes("the day-by-day trend"));
+  assert.equal(report.trend.length, 1);
+  assert.equal(report.topItems[0].itemId, "1551");
+  assert.deepEqual(report.proExtras, ["up to 90 days of history"], "the trend and the top products are never sold as Pro");
   assert.ok(report.signals.some((s) => s.level === "fail" && s.text.startsWith("pdp-related-2: served 4 time(s) but never seen")));
   const text = formatImpact(report);
   // Served counts blocks, seen counts products: said in the labels, so 40 seen for 8 served reads right.
@@ -1071,8 +1073,8 @@ test("impact, Free plan: totals and blocks over 7 days, the Pro-only detail neve
   assert.match(text, /Products seen {11}40 {3}\(each product of a block that came into view\)\n {31}a block of 4 seen = 4, a block never scrolled to = 0 · here 5 per block served/);
   assert.match(text, /Products clicked {8}4 · CTR 10 % of the products seen/);
   assert.match(report.meaning.seen, /a block of 4 seen once = 4/);
-  assert.match(text, /30 days asked: the Free plan shows 7/);
-  assert.match(text, /On Pro: up to 90 days of history/);
+  assert.match(text, /60 days asked: the Free plan shows 30/);
+  assert.match(text, /On Pro: up to 90 days of history - https:\/\/likyly\.com\/account\/upgrade$/);
 });
 
 test("impact, Pro plan: 30 days by default, with the daily trend and the top products", async () => {
@@ -1159,7 +1161,7 @@ test("info, Free plan: the account, its key (never the value), Free and Pro side
   assert.doesNotMatch(JSON.stringify(report) + text, /lk_dev(?!…)/, "the key value never appears, only its hint");
 });
 
-test("info, Pro plan: paid, nothing about upgrading; an older API: only the own plan, said so", async () => {
+test("info, Pro plan: nothing about upgrading; an older API: only the own plan, said so", async () => {
   const pro = await readInfo({ dir: project(KEYED), fetchImpl: planApi("pro").fetchImpl });
   assert.equal(pro.report.paid, true);
   assert.ok(pro.report.plans.find((p) => p.plan === "pro").current);
@@ -1547,15 +1549,18 @@ test("Magento: the products go to a push source - created the first time, its se
   assert.deepEqual(pushes.map((p) => p.secret), ["ps_rotated"]);
 });
 
-// --- Magento: does the store fit the plan? --------------------------------------------------------
+// --- Magento: does the store fit under the product guard? --------------------------------------------------------
 
 import { categoryCounts, itemsInCategories, productRoom } from "../src/magento.mjs";
 
-test("Magento: room left in the plan, and the categories to choose from", async () => {
+test("Magento: room left under the product guard, and the categories to choose from", async () => {
   const plan = (body, status = 200) => async () => ({ ok: status < 300, status, json: async () => body });
-  const free = await productRoom({ apiKey: "lk", fetchImpl: plan({ plan: "free", plan_name: "Free", usage: { product_count: 10, product_limit: 50 }, upgrade_url: "https://likyly.com/account/upgrade" }) });
-  assert.deepEqual(free, { plan: "free", planName: "Free", limit: 50, room: 40, upgradeUrl: "https://likyly.com/account/upgrade" });
-  const resend = await productRoom({ apiKey: "lk", inCatalog: 10, fetchImpl: plan({ plan: "free", usage: { product_count: 50, product_limit: 50 } }) });
+  // The product guard is the same on Free and Pro (50,000 per workspace): every plan takes the whole catalog.
+  const free = await productRoom({ apiKey: "lk", fetchImpl: plan({ plan: "free", plan_name: "Free", usage: { product_count: 49960, product_limit: 50000 }, upgrade_url: "https://likyly.com/account/upgrade" }) });
+  assert.deepEqual(free, { plan: "free", planName: "Free", limit: 50000, room: 40, upgradeUrl: "https://likyly.com/account/upgrade" });
+  const pro = await productRoom({ apiKey: "lk", fetchImpl: plan({ plan: "pro", plan_name: "Pro", usage: { product_count: 49960, product_limit: 50000 } }) });
+  assert.equal(pro.room, free.room, "Pro does not raise the product guard");
+  const resend = await productRoom({ apiKey: "lk", inCatalog: 10, fetchImpl: plan({ plan: "free", usage: { product_count: 50000, product_limit: 50000 } }) });
   assert.equal(resend.room, 10, "products already in the catalog take no new room");
   assert.equal((await productRoom({ apiKey: "lk", fetchImpl: plan({ plan: "unlimited", usage: { product_count: 9, product_limit: null } }) })).room, null);
   assert.equal(await productRoom({ apiKey: "lk", fetchImpl: plan({}, 403) }), null);

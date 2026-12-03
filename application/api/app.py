@@ -102,6 +102,7 @@ from db import (
     list_catalog_names, catalog_labels, save_catalog, forget_catalog,
     get_client_event_types, upsert_client_event_type, delete_client_event_type, list_catalogs_for_client,
     EVENT_TIER_WEIGHTS, MANUAL, AUTO, VALID_PLANS, PLAN_FREE, PLAN_PRO, get_plan_limits, plan_limit_message, utcnow,
+    plan_display_name, UPGRADE_URL,
     KIND_ITEM, KIND_USER, resolve_internal_ids, resolve_external_ids, product_exists,
     get_recent_viewed_work_ids,
     store_recommendation,
@@ -547,8 +548,7 @@ async def get_current_supabase_profile(authorization: Optional[str] = Header(Non
 def _analytics_plan(client_id: int, authorization: Optional[str]) -> tuple[str, bool]:
     """(plan the console's analytics use, shown to an admin beyond the workspace's plan). A
     LIKYLY admin (app_metadata.is_admin, set only through Supabase's Admin API) sees every
-    workspace's analytics with Pro's depth - the real figures, purchases and revenue included -
-    whatever its plan; everyone else gets their workspace's plan."""
+    workspace's analytics with Pro's depth (its 90 days of history) whatever its plan; everyone else gets their workspace's plan."""
     plan = get_client_plan(client_id)
     limits, pro = get_plan_limits(plan), get_plan_limits(PLAN_PRO)
     window, pro_window = limits["analytics_window_days"], pro["analytics_window_days"]
@@ -630,7 +630,7 @@ def run_generate_model_job(job_id: str, client_id: int, product_type: str, trigg
 AUTO_RETRAIN_INTERACTION_THRESHOLD = 50
 _auto_retrain_in_progress: set[tuple[int, str]] = set()
 
-# Most recent auto-retrain skipped for hitting the free-tier daily quota, per
+# Most recent auto-retrain skipped for hitting the plan's daily quota, per
 # (client_id, product_type) - in-memory only (fine for this single-process demo API, same
 # tradeoff as GENERATE_MODEL_JOBS below). Lets the client dashboard show *why* the model
 # didn't update today, instead of silently doing nothing.
@@ -657,16 +657,17 @@ def maybe_trigger_auto_retrain(client_id: int, product_type: str, background_tas
     if new_interactions < AUTO_RETRAIN_INTERACTION_THRESHOLD:
         return
 
-    auto_retrain_daily_limit = get_plan_limits(get_client_plan(client_id))["auto_retrain_daily_limit"]
+    plan = get_client_plan(client_id)
+    auto_retrain_daily_limit = get_plan_limits(plan)["auto_retrain_daily_limit"]
     if auto_retrain_daily_limit is not None and count_trainings_today(client_id, product_type, AUTO) >= auto_retrain_daily_limit:
         _auto_retrain_skips[key] = {
             "skipped_at": utcnow(),
+            "plan": plan,
             "limit": auto_retrain_daily_limit,
             "waiting": new_interactions,
             "reason": (
-                f"Free plan limit reached: {auto_retrain_daily_limit} automatic "
-                f"retrain(s) per day. {new_interactions} new interactions are waiting - "
-                "the model will catch up on tomorrow's automatic retrain, or upgrade your plan."
+                plan_limit_message(plan, f"{auto_retrain_daily_limit} automatic retrain(s) per day")
+                + f" - {new_interactions} new interactions are waiting: the model catches up on tomorrow's automatic retrain."
             ),
         }
         return
@@ -999,8 +1000,8 @@ async def upsert_my_index_item(
 ):
     """Edits one item from the "Catalogue" browser - same idempotent create-or-replace semantics
     as PUT /items/{item_id} (the secret-key equivalent this mirrors), the whole item is the body.
-    A brand-new item here also counts against the free plan's product cap, same as any other
-    write path - see PlanLimitError below."""
+    A brand-new item here also counts against the product guard (50,000 per workspace, the same
+    on every plan), same as any other write path - see PlanLimitError below."""
     client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
     try:
         created = upsert_item(client_id, index_name, item_id, payload)
@@ -2063,7 +2064,7 @@ def items_upsert(
     """Idempotent upsert: the body is the whole item, sent as often as you like. `201` when
     the item was created, `200` when an existing one was replaced. Only `title` is required;
     `description` and `properties.category` feed content-based similarity. Secret key only.
-    Only brand-new items count against a free plan's item cap."""
+    Only brand-new items count against the product guard (50,000 per workspace, the same on every plan)."""
     try:
         created = upsert_item(client_id, data_product_type, item_id, payload)
     except PlanLimitError as error:
@@ -2092,7 +2093,7 @@ def items_delete(item_id: ItemIdPath, data_product_type: Catalog, client_id: int
 )
 def items_import(payload: ItemImportRequest, data_product_type: Catalog, client_id: int = Depends(get_current_client_id)):
     """Batch upsert of up to 1000 items in one call - each entry behaves exactly like
-    `PUT /items/{item_id}`. An entry that fails (e.g. the free plan's item cap) is reported in
+    `PUT /items/{item_id}`. An entry that fails (e.g. past the 50,000-product guard) is reported in
     `errors` without failing the others. For a spreadsheet, the account page has a CSV
     import. Secret key only."""
     outcome = upsert_items_batch(client_id, data_product_type, payload.items)
@@ -2423,7 +2424,7 @@ def trigger_manual_training(client_id: int, product_type: str, background_tasks:
     POST /clients/me/generateModel (Supabase JWT, for the website) - identical quota
     check and job bookkeeping, only how client_id was resolved differs. The daily manual
     training count is a single account-wide counter regardless of which surface
-    triggered it - otherwise a customer could double their free-tier allowance by using
+    triggered it - otherwise a customer could double their daily allowance by using
     both surfaces.
 
     A manual run only RE-trains: the first model of a catalog comes from the automatic
@@ -2439,14 +2440,12 @@ def trigger_manual_training(client_id: int, product_type: str, background_tasks:
                 "with a user_id) have arrived. Manual training is available after that, to retrain it."
             ),
         )
-    manual_limit = get_plan_limits(get_client_plan(client_id))["manual_training_daily_limit"]
+    plan = get_client_plan(client_id)
+    manual_limit = get_plan_limits(plan)["manual_training_daily_limit"]
     if manual_limit is not None and count_trainings_today(client_id, product_type, MANUAL) >= manual_limit:
         raise HTTPException(
             status_code=429,
-            detail=(
-                f"Free plan limit reached: {manual_limit} manual "
-                "training run(s) per day. Try again tomorrow, or upgrade your plan for more."
-            ),
+            detail=plan_limit_message(plan, f"{manual_limit} manual training run(s) per day") + " - or try again tomorrow.",
         )
 
     job_id = str(uuid.uuid4())
@@ -2480,9 +2479,12 @@ def get_job_or_404_for_client(job_id: str, client_id: int) -> dict:
 
 def auto_retrain_skip_reason(skip: dict, language: str) -> str:
     if language == "fr" and "limit" in skip:
-        return (f"Limite du plan gratuit atteinte : {skip['limit']} réentraînement(s) automatique(s) par jour. "
-                f"{skip['waiting']} nouvelles interactions attendent - le modèle se mettra à jour au réentraînement "
-                "automatique de demain, ou passez à un plan supérieur.")
+        plan = skip.get("plan", PLAN_FREE)
+        name = "gratuit" if plan == PLAN_FREE else plan_display_name(plan)
+        hint = f"Demandez le plan Pro pour l'augmenter : {UPGRADE_URL}" if plan == PLAN_FREE else f"Contactez-nous pour l'augmenter : {UPGRADE_URL}"
+        return (f"Limite du plan {name} atteinte : {skip['limit']} réentraînement(s) automatique(s) par jour. {hint} - "
+                f"{skip['waiting']} nouvelles interactions attendent : le modèle se mettra à jour au réentraînement "
+                "automatique de demain.")
     return skip["reason"]
 
 
@@ -2492,7 +2494,7 @@ def build_model_status(client_id: int, product_type: str, language: str = "en") 
     two different ways of arriving at client_id. Everything a client dashboard needs to
     show "your model" in one call: the active version - including whether it came from a
     manual call or an automatic retrain, and its date - plus today's training quota
-    usage, so a free-tier client can see clearly why a training run was refused or an
+    usage, so a client at its plan's cap can see clearly why a training run was refused or an
     auto-retrain skipped, instead of just noticing nothing changed."""
     limits = get_plan_limits(get_client_plan(client_id))
     skip = _auto_retrain_skips.get((client_id, product_type))

@@ -1152,7 +1152,7 @@ export async function createIntegration({ cli, run, onStep = () => {} }) {
 }
 
 /**
- * Both steps at once (no plan check between them): the store ready and its products read, then
+ * Both steps at once (no product-room check between them): the store ready and its products read, then
  * for a store LIKYLY reads itself the Integration's credentials. `integration: false` stops once
  * the module is enabled (a store already connected to LIKYLY).
  */
@@ -1163,12 +1163,14 @@ export async function createMagentoIntegration({ dir, cli, run, onStep = () => {
   return made.ok ? { ...prepared, ...made, mode: "pull" } : made;
 }
 
-// --- The plan: does the store fit? ------------------------------------------------------------
+// --- Does the store fit? ----------------------------------------------------------------------
 
 /**
- * Room left for products in the account (GET /analytics/plan): { plan, planName, room, limit,
- * upgradeUrl }, room null when the plan has no cap; null when LIKYLY can't say. `inCatalog`: items
- * the target catalog already has (sent again, they take no new room).
+ * Room left for products in the workspace (GET /analytics/plan): { plan, planName, room, limit,
+ * upgradeUrl }, room null when there is no cap; null when LIKYLY can't say. The cap is LIKYLY's
+ * technical guard (up to 50,000 products per workspace), the same on Free and Pro: every plan
+ * takes the whole catalog. `inCatalog`: items the target catalog already has (sent again, they
+ * take no new room).
  */
 export async function productRoom({ apiKey, inCatalog = 0, fetchImpl = fetch }) {
   try {

@@ -382,13 +382,13 @@ class ModelVersion(BaseModel):
 
 class ModelStatus(BaseModel):
     """Everything a client dashboard needs to show "your model" in one call: which
-    version is live and how it got there, plus today's quota usage - so a free-tier
-    client can see clearly why a training run was refused or an auto-retrain skipped,
+    version is live and how it got there, plus today's quota usage - so a client at its
+    plan's cap can see clearly why a training run was refused or an auto-retrain skipped,
     rather than just noticing nothing changed."""
     data_product_type: str
     active_version: Optional[ModelVersion] = None
     manual_trainings_today: int
-    # None = unlimited (the demo client) - a real paid-plan limit isn't modeled yet.
+    # None = no cap (the "unlimited" plan: the demo client and pilots) - Free 1, Pro 5 per day.
     manual_training_daily_limit: Optional[int] = None
     auto_retrains_today: int
     auto_retrain_daily_limit: Optional[int] = None
@@ -972,7 +972,7 @@ class DailyUsage(BaseModel):
 
 class ClientRename(BaseModel):
     name: Optional[str] = None
-    # "free" or "unlimited" today - see VALID_PLANS in db.py. Optional so a plain rename
+    # "free", "pro" or "unlimited" - see VALID_PLANS in db.py. Optional so a plain rename
     # doesn't need to resend the current plan.
     plan: Optional[str] = None
 
@@ -1478,9 +1478,10 @@ class RecentIntegrationEventsOut(BaseModel):
 
 
 class AnalyticsSummaryOut(BaseModel):
-    """Always available on any plan - the Free tier's whole view. `start`/`end` reflect the
-    window the server actually used (clamped to the caller's plan), not necessarily what was
-    asked for."""
+    """The headline numbers, on every plan (the detail - revenue, trend, per block, top products -
+    is on every plan too; the plan only sets how far back: Free 30 days, Pro 90). `start`/`end`
+    reflect the window the server actually used (clamped to the caller's plan), not necessarily
+    what was asked for."""
     start: str
     end: str
     recommendations_served: int

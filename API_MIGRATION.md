@@ -262,7 +262,11 @@ Two defects found and fixed while applying this (both existed before this change
   now answers `404` for it.
 
 There is no in-app limiter. Batch endpoints exist so server-side integrations don't need per-event requests.
-Plan limits (unchanged): a free plan is capped at 50 items and 1 manual + 1 automatic training per day.
+Plan limits (unchanged by this): plans differ by the shop's orders per calendar month - Free 50, Pro 500, a soft
+limit (nothing is cut past it) - and every plan takes the whole catalog (a 50,000-product technical guard, the same on
+Free and Pro). Free: 1 catalog, 1 data source, 1 workspace; per day 1 manual sync, 1 manual training and 1 automatic
+retrain; 30 days of analytics history. Pro: 5 catalogs, 10 sources, 5 workspaces; per day 24 syncs, 5 trainings and 5
+retrains; 90 days.
 
 ## Observability
 

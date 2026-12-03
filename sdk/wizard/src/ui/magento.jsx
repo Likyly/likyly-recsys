@@ -12,7 +12,6 @@ import { Box, Text } from "ink";
 import Spinner from "ink-spinner";
 import { C } from "./theme.jsx";
 import { MultiSelect, Select } from "./widgets.jsx";
-import { openUrl } from "./system.mjs";
 import { Field } from "./shopify.jsx";
 import {
   magentoCatalogName,
@@ -80,7 +79,7 @@ export function MagentoCatalogStep({ apiKey, dir, onDone, standalone = false }) 
   const [cli, setCli] = useState(() => (dir ? detectMagentoCli(dir, { commandExists }) : null));
   const [progress, setProgress] = useState({ step: "", line: "" });
   const auto = useRef(null); // { mode, storeCode, items, categories, credentials }
-  const [plan, setPlan] = useState(null); // { room, planName, upgradeUrl } when the store doesn't fit
+  const [plan, setPlan] = useState(null); // { room, limit } when the store doesn't fit (LIKYLY's product guard, the same on every plan)
   const canRun = Boolean(dir) && hasModuleCommand(dir);
   const skip = () => onDone([{ level: "info", text: "Skipped. Connect the catalog later:", hint: LATER }], "skipped");
   const firstStage = canRun ? "how" : "store";
@@ -108,7 +107,7 @@ export function MagentoCatalogStep({ apiKey, dir, onDone, standalone = false }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once
   }, [stage]);
 
-  // bin/magento: enable the module, read the products; then check they fit the plan.
+  // bin/magento: enable the module, read the products; then check they fit under LIKYLY's product guard.
   useEffect(() => {
     if (stage !== "creating") return;
     prepareMagentoStore({
@@ -124,7 +123,7 @@ export function MagentoCatalogStep({ apiKey, dir, onDone, standalone = false }) 
       }
       auto.current = { mode: r.mode, storeCode: r.storeCode, items: r.items, categories: null };
       setStoreUrl(r.storeUrl);
-      setProgress({ step: "Checking your plan", line: "" });
+      setProgress({ step: "Checking the room left in LIKYLY", line: "" });
       // Products this catalog already has are sent again, they take no new room.
       const inCatalog = existing && magentoCatalogName(r.storeUrl) === existing.product_type ? (existing.itemCount ?? 0) : 0;
       const room = await productRoom({ apiKey, inCatalog });
@@ -160,7 +159,7 @@ export function MagentoCatalogStep({ apiKey, dir, onDone, standalone = false }) 
 
   const chosenLine = () =>
     auto.current?.categories
-      ? [{ level: "info", text: `Only these categories (your plan's room): ${auto.current.categories.map((c) => c ?? "no category").join(", ")}`, hint: `- ${LATER} to change them` }]
+      ? [{ level: "info", text: `Only these categories (the room left in LIKYLY): ${auto.current.categories.map((c) => c ?? "no category").join(", ")}`, hint: `- ${LATER} to change them` }]
       : [];
 
   useEffect(() => {
@@ -282,27 +281,18 @@ export function MagentoCatalogStep({ apiKey, dir, onDone, standalone = false }) 
     return (
       <Box flexDirection="column">
         <Text>
-          Your store has {total} products; your {plan.planName} plan has room for {plan.room} more in LIKYLY.
+          Your store has {total} products; LIKYLY takes up to {plan.limit.toLocaleString("en-US")} products per workspace, on every plan: room for {plan.room} more.
         </Text>
         <Text color={C.muted}>LIKYLY only recommends products it has: on the page of a product left out, the block stays empty.</Text>
         <Box marginTop={1}>
           <Select
             items={[
               { value: "categories", label: `Choose the categories to send (up to ${plan.room} products)` },
-              { value: "pro", label: "Get a bigger plan", hint: plan.upgradeUrl },
               { value: "anyway", label: `Send them all anyway: the first ${plan.room} are kept` },
             ]}
             onSubmit={(choice) => {
               if (choice === "anyway") return proceed(null);
-              if (choice === "categories") return setStage("categories");
-              if (plan.upgradeUrl) openUrl(plan.upgradeUrl);
-              onDone(
-                [
-                  { level: "warn", text: `Not connected yet: ${total} products, room for ${plan.room} on the ${plan.planName} plan. Once your plan is bigger, run:`, hint: LATER },
-                  ...(plan.upgradeUrl ? [{ level: "info", text: "Opened in your browser:", hint: plan.upgradeUrl }] : []),
-                ],
-                "skipped",
-              );
+              return setStage("categories");
             }}
           />
         </Box>

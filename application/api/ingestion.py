@@ -24,7 +24,7 @@ from db import (  # noqa: E402
     ADD_TO_CART, DEFAULT_EVENT_TIER, DEFAULT_ITEM_SORT, EVENT_TYPE_ALIASES, PURCHASE, last_clicks_for, utcnow, KIND_ITEM, KIND_USER, count_products_for_client,
     delete_product_profile, delete_user_data, fetch_products, fetch_user_rows,
     get_client_event_type_weights, get_client_plan, get_plan_limits, insert_interactions,
-    list_catalog_names, plan_limit_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
+    list_catalog_names, plan_limit_message, product_guard_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
     upsert_product_profile, upsert_user, update_product_embedding, fetch_item_properties,
 )
 from ids import numeric_alias  # noqa: E402
@@ -33,7 +33,8 @@ from schemas import Event, ItemUpsert, UserUpsert  # noqa: E402
 
 
 class PlanLimitError(Exception):
-    """The account's plan doesn't allow this write (free-tier catalog cap)."""
+    """The account's plan doesn't allow this write (its catalog cap), or the product guard
+    (the same on every plan) is reached."""
 
 
 # ---------------------------------------------------------------------------
@@ -92,14 +93,14 @@ def derive_item_columns(properties: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_plan_limit(client_id: int, new_items: int) -> None:
-    """Only brand-new items count against the cap - updating an existing one's profile must
-    stay possible even once the free-tier catalog is full."""
+    """Only brand-new items count against the product guard (the same on every plan) - updating
+    an existing one's profile must stay possible even once the guard is reached."""
     if new_items <= 0:
         return
     plan = get_client_plan(client_id)
     product_limit = get_plan_limits(plan)["product_limit"]
     if product_limit is not None and count_products_for_client(client_id) + new_items > product_limit:
-        raise PlanLimitError(plan_limit_message(plan, f"{product_limit} products max"))
+        raise PlanLimitError(product_guard_message(product_limit))
 
 
 def _check_index_limit(client_id: int, product_type: str) -> None:
@@ -180,7 +181,7 @@ def upsert_items_batch(client_id: int, product_type: str, entries: list) -> Batc
             errors.append({"index": index, "id": entry.item_id, "message": plan_limit_message(plan, f"{index_limit} catalog{'' if index_limit == 1 else 's'} max")})
             continue
         if is_new and product_limit is not None and current_count >= product_limit:
-            errors.append({"index": index, "id": entry.item_id, "message": plan_limit_message(plan, f"{product_limit} products max")})
+            errors.append({"index": index, "id": entry.item_id, "message": product_guard_message(product_limit)})
             continue
         properties = build_item_properties(entry)
         columns = derive_item_columns(properties)

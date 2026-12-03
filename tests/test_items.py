@@ -127,8 +127,9 @@ class TestPlanLimit:
         limit = 5
         result = http.post("/items/import", params=Q, headers=tenant.secret, json={"items": [{"item_id": str(i), "title": "t"} for i in range(limit + 3)]}).json()
         assert (result["succeeded"], result["failed"]) == (limit, 3)
-        assert "Free plan limit" in result["errors"][0]["message"]
+        # The same guard on every plan: the refusal never says Pro raises it.
+        assert "Product limit reached" in result["errors"][0]["message"] and "Pro plan" not in result["errors"][0]["message"]
 
         blocked = http.put("/items/brand-new", params=Q, headers=tenant.secret, json={"title": "t"})
-        assert blocked.status_code == 403 and "Free plan limit" in blocked.json()["detail"]
+        assert blocked.status_code == 403 and "on every plan" in blocked.json()["detail"]
         assert http.put("/items/0", params=Q, headers=tenant.secret, json={"title": "updated"}).status_code == 200

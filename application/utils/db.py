@@ -106,7 +106,9 @@ PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
         "workspace_limit": 1,
         # The revenue dashboard (daily trend, revenue per block, best products) is free: what
         # most recommendation apps charge for, and the proof LIKYLY pays for itself. Pro keeps
-        # the longer history (and the catalog size, workspaces...).
+        # the longer history, more catalogs, sources, syncs, trainings and workspaces, and the
+        # session mix for anonymous visitors on a product page (SESSION_BLEND_PLANS in
+        # placement_service.py) - never a bigger catalog.
         "analytics_window_days": 30,
         "analytics_detail": True,
     },
@@ -174,6 +176,12 @@ def plan_limit_message(plan: str, what: str) -> str:
     name = _PLAN_DISPLAY_NAMES.get(plan, "Free")
     hint = "Request the Pro plan to raise it" if plan == PLAN_FREE else "Contact us to raise it"
     return f"{name} plan limit reached: {what}. {hint}: {UPGRADE_URL}"
+
+
+def product_guard_message(limit: int) -> str:
+    """The product guard (PLAN_LIMITS' product_limit) is the same on Free and Pro - a technical
+    guard against a runaway import, not a plan limit - so its refusal never suggests Pro raises it."""
+    return f"Product limit reached: LIKYLY takes up to {limit:,} products per workspace, on every plan. Contact us to raise it: {UPGRADE_URL}"
 
 
 # A tenant's own event types ("purchase", "reservation", "watch", ...) aren't a fixed
@@ -274,8 +282,8 @@ class ClientModel(Base):
     public_key_hash = Column(String, nullable=True, unique=True)
     public_key_hint = Column(String, nullable=True)
     public_key_rotated_at = Column(DateTime(timezone=True), nullable=True)
-    # See PLAN_LIMITS above - "free" (self-service default) or "unlimited" (the demo
-    # client, or an admin-granted exemption). No billing integration yet.
+    # See PLAN_LIMITS above - "free" (self-service default), "pro" (granted on request from the
+    # console's upgrade form) or "unlimited" (the demo client and pilots). No billing yet.
     plan = Column(String, nullable=False, default=PLAN_FREE, server_default=PLAN_FREE)
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -601,7 +609,7 @@ class OAuthWorkspaceGrantModel(Base):
 
 
 class UpgradeRequestModel(Base):
-    """A workspace owner's request to move to a paid plan. There is no billing yet, so this is the
+    """A workspace owner's request to move to the Pro plan. There is no billing yet, so this is the
     whole upgrade flow: the form's answers are stored here (never lost, whatever happens to the
     notification email) and emailed to the team. `payload` is the validated form; the email columns
     record whether the notification went out, for follow-up when SMTP was down or unconfigured."""
@@ -1769,8 +1777,8 @@ def count_orders_since(client_id: int, since: datetime) -> int:
 
 
 def count_products_for_client(client_id: int) -> int:
-    """Total catalog size for this client, across all its product_types - the free-tier
-    product cap is an account-wide limit, not a per-catalog one."""
+    """Total catalog size for this client, across all its product_types - the product
+    guard (the same on every plan) is an account-wide limit, not a per-catalog one."""
     with SessionLocal() as session:
         return session.query(ProductModel).filter_by(client_id=client_id).count()
 
@@ -1808,7 +1816,7 @@ def product_exists(client_id: int, product_type: str, work_id: int) -> bool:
 
 def count_trainings_today(client_id: int, product_type: str, triggered_by: str) -> int:
     """How many training runs of this kind (MANUAL/AUTO) were already recorded today for
-    this client/product_type - used to enforce the free-tier daily training quotas."""
+    this client/product_type - used to enforce the plan's daily training quotas."""
     with SessionLocal() as session:
         start_of_day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
         return session.query(ModelVersionModel).filter(

@@ -146,8 +146,8 @@ URL, or call the push endpoint from their own code when products change.
    - "never show the current product" -> `business_rules.exclude_current_item: true` (this is
      already the default - only set it explicitly if the developer wants to confirm it, or set
      it `false` if they explicitly want the opposite).
-   - A product page whose product LIKYLY doesn't have (not synced, beyond the plan's product
-     limit) shows nothing by default (`business_rules.unknown_current_item: "empty"`,
+   - A product page whose product LIKYLY doesn't have (not synced, beyond the 50,000-product
+     guard, the same on every plan) shows nothing by default (`business_rules.unknown_current_item: "empty"`,
      `strategy_used: "none"`) - say so if a preview with a real id comes back empty, and check
      that the product is in the catalog (`get_catalog_stats`, the sync's rejected items); set
      `"popular"` only if the developer prefers popular items there.
@@ -381,10 +381,10 @@ no list of optional clean-ups.
 | Command | What it does |
 |---|---|
 | `/likyly-help` | Lists these commands and what you can ask in plain words |
-| `/likyly-info` | Which LIKYLY account is connected: account, workspace, key, plan (free or paid), and the Free and Pro limits side by side with what you use |
+| `/likyly-info` | Which LIKYLY account is connected: account, workspace, key, plan (Free or Pro), and the Free and Pro limits side by side with what you use |
 | `/likyly-inventory` | What LIKYLY added to this site: each recommendation block and its page, tracking, setup |
 | `/likyly-pages` | Where to see LIKYLY: one link per kind of page with a block, local and live |
-| `/likyly-impact [days]` | What the recommendations bring: served, seen, clicked, purchases and revenue (Pro: longer history, daily trend, top products) |
+| `/likyly-impact [days]` | What the recommendations bring: served, seen, clicked, purchases and revenue, day by day and per product (Free: 30 days of history, Pro: 90) |
 | `/likyly-model [catalog] [days]` | The recommendation model: versions, which one is live, training date, performance |
 | `/likyly-clear-cache [placement]` | Shows fresh recommendations right away (otherwise they refresh within the hour) |
 | `/likyly-uninstall` | Removes LIKYLY from this project: shows what it will remove, asks on which branch |

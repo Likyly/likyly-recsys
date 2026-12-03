@@ -35,7 +35,7 @@ TEXT = {
         "- Collaboratif : un modèle entraîné sur tes interactions révèle des affinités.\n"
         "- Hybride : contenu et comportement mélangés ; en mode Automatique, la méthode s'adapte à chaque affichage.\n"
         "- Emplacements et règles métier pilotés depuis la console ou en langage naturel avec ton assistant IA.\n"
-        "- Mesure : recommandations servies, impressions, clics, santé de l'intégration ; revenu attribué avec le plan Pro.\n\n"
+        "- Mesure : recommandations servies, impressions, clics, revenu attribué, santé de l'intégration, sur tous les plans.\n\n"
         "Démo : {site}/demo\n\n"
         "Une question ? Réponds à cet email, écris à support@likyly.com ou passe sur le Discord : https://discord.gg/xKt6U69UU"
     ),
@@ -57,7 +57,7 @@ TEXT = {
         "- Collaborative: a model trained on your interactions reveals affinities.\n"
         "- Hybrid: content and behavior blended; in Automatic mode, the method adapts on every display.\n"
         "- Placements and business rules driven from the console or in plain language with your AI assistant.\n"
-        "- Measurement: recommendations served, impressions, clicks, integration health; attributed revenue on Pro.\n\n"
+        "- Measurement: recommendations served, impressions, clicks, attributed revenue, integration health, on every plan.\n\n"
         "Demo: {site}/demo\n\n"
         "A question? Reply to this email, write to support@likyly.com or join the Discord: https://discord.gg/xKt6U69UU"
     ),

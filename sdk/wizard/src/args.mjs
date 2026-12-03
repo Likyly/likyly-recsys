@@ -43,8 +43,8 @@ ${blue("Commands")}
                  key (never its value), plan, and every Free and Pro limit side by side with
                  what you use (uses your developer key; --json for data)
   impact [days]  what the recommendations bring: served, seen, clicked, the purchases and
-                 revenue they led to (uses your developer key; Free: 30 days, Pro: up to 90
-                 days with the daily trend and the top products; --json for data)
+                 revenue they led to, with the daily trend and the top products (uses your
+                 developer key; Free: 30 days, Pro: up to 90; --json for data)
   cache clear [placement]
                  empty LIKYLY's recommendation cache: one placement, or all of them
                  (uses your developer key from .likyly/credentials.env)

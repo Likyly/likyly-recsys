@@ -43,7 +43,7 @@ Recommendations combine:
 - **Session-based**: recommendations from a list of recently viewed product IDs, no `user_id` or login required.
 
 Models are trained automatically once a client's catalog accumulates enough interactions from identified visitors
-since the last training run (gated by the same promotion logic as a manual retrain, and by free-tier daily limits) -
+since the last training run (gated by the same promotion logic as a manual retrain, and by the plan's daily limits) -
 that is also how a catalog gets its first model. Once one exists, it can be retrained on demand via the
 `/generateModel` endpoint (`409` before that).
 
@@ -92,7 +92,7 @@ Vocabulary: **items** (your catalog), **users**, **events**, **recommendations**
 | `POST /clients/me` | Provision or fetch the caller's client (Supabase-authenticated) |
 | `GET /generateModel` | Retrain a catalog's existing model (`409` while it has none) |
 | `GET /models/versions`, `GET /models/status` | Model version history and current production status |
-| `GET /analytics/{summary,placements,detail,items,plan}` | Recommendation performance and plan usage for an integration holding the secret key (or a developer key with `analytics:read`): totals, per-placement breakdown with attributed revenue and plan usage on every plan; daily trend and top items on Pro. Window clamped to the plan (Free 7 days, Pro 90) |
+| `GET /analytics/{summary,placements,detail,items,plan}` | Recommendation performance and plan usage for an integration holding the secret key (or a developer key with `analytics:read`): totals, per-placement breakdown with attributed revenue, daily trend, top items and plan usage, on every plan. Window clamped to the plan (Free 30 days, Pro 90) |
 
 The `/products*` routes and the `/users{Purchases,Ratings,PageViews}` exports were removed. What changed and how to migrate: [API_MIGRATION.md](API_MIGRATION.md). The committed OpenAPI document is [docs/openapi.json](docs/openapi.json) (regenerate with `scripts/export_openapi.py`).
 

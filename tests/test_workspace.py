@@ -252,11 +252,11 @@ class TestIndexItems:
         assert response.status_code == 201, response.text
         assert http.get("/clients/me/indexes/shoes/items", headers=workspace["auth"]).headers["x-total-count"] == "1"
 
-    def test_edit_respects_the_free_plans_product_cap(self, http, workspace, monkeypatch):
+    def test_edit_respects_the_product_guard(self, http, workspace, monkeypatch):
         monkeypatch.setitem(db.PLAN_LIMITS[db.PLAN_FREE], "product_limit", 1)
         http.put("/clients/me/indexes/shoes/items/a", headers=workspace["auth"], json={"title": "First"})
         blocked = http.put("/clients/me/indexes/shoes/items/b", headers=workspace["auth"], json={"title": "Second"})
-        assert blocked.status_code == 403 and "plan limit" in blocked.json()["detail"].lower()
+        assert blocked.status_code == 403 and "product limit reached" in blocked.json()["detail"].lower()
 
     def test_delete_one_item(self, http, workspace):
         self._push(http, workspace["secret"], "shoes", 2)

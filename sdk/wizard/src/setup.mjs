@@ -556,9 +556,9 @@ catalog, a disabled block) goes in its row with ✕ or ◇.
 `;
 
 // What the recommendations bring: LIKYLY's own analytics, read by the wizard with the developer
-// key (exact numbers, never estimated), then laid out by Claude. The plan decides the depth.
+// key (exact numbers, never estimated), then laid out by Claude. The plan decides how far back.
 const impactCommand = (w) => `---
-description: What LIKYLY's recommendations bring - served, seen, clicked, purchases and revenue (Pro - longer history, daily trend, top products)
+description: What LIKYLY's recommendations bring - served, seen, clicked, purchases and revenue, day by day and per product (Free - 30 days of history, Pro - 90)
 argument-hint: [days]
 allowed-tools: Bash(${w} impact:*), Bash(grep -E *)
 ---
@@ -598,7 +598,7 @@ Revenue is in the currency the site sends with its purchases: no symbol unless y
 
 Only when the JSON has "trend": **Day by day** (date · blocks served · products seen · clicked · CTR), and when it
 has "topItems": **Products that work best** (title or id · seen · clicks · CTR · purchases ·
-revenue). When the JSON has "proExtras" instead: one last line, "On Pro: <proExtras> -
+revenue). When the JSON has "proExtras" (the Free plan): one last line, "On Pro: <proExtras> -
 <upgradeUrl>", and nothing more about plans. When window.asked > window.days, say the plan
 shows <days> days.
 
@@ -664,7 +664,7 @@ ${NOT_CONNECTED}
 // Which account the project is connected to and what its plan allows: the wizard reads LIKYLY's
 // own answer with the developer key (the limits the API enforces), Claude only lays it out.
 const infoCommand = (w) => `---
-description: Which LIKYLY account is connected - account, workspace, key, plan (free or paid), and the Free and Pro limits side by side
+description: Which LIKYLY account is connected - account, workspace, key, plan (Free or Pro), and the Free and Pro limits side by side
 allowed-tools: Bash(${w} info:*)
 ---
 !\`${w} info --json\`
@@ -676,7 +676,7 @@ an "error", show it and its "hint" as is, and stop.
 Report, in the developer's language, with LIKYLY's marks (◆ your plan / included, ◇ not
 included) and nothing before the title:
 
-**◆ LIKYLY · Account · <planName> plan** (free / paid: "paid" is false → free)
+**◆ LIKYLY · Account · <planName> plan**
 
 | | |
 |---|---|
@@ -694,18 +694,22 @@ it can be named in the console)
 header; a last column "You use" from "used" (empty when absent):
 | | Free ◆ | Pro | You use |
 |---|---|---|---|
-| Products in the catalog | 50 | 500 | 8 |
+| Orders per month (this month) | 50 | 500 | 12 |
+| Products in the catalog | 50000 | 50000 | 8 |
 | Performance history | 30 days | 90 days | |
 | Daily trend, revenue detail, top products | ◆ yes | ◆ yes | |
 
 Every row of "limits", with its "label": a null value is "no limit", "unit" adds days, an
-"included" row is ◆ yes / ◇ no. When "comparedOnlyOwnPlan" is true, say under the table that
+"included" row is ◆ yes / ◇ no. Plans differ by the orders per month, never by the catalog:
+every plan takes the whole catalog (the products row is the same technical guard on Free and
+Pro - never present it as something Pro raises). Past the orders of the month nothing is cut.
+When "comparedOnlyOwnPlan" is true, say under the table that
 this LIKYLY version only gives your own plan's limits.
 
 Then the "signals" as they are, one line each (! for "full", · for "near") - a limit used up
 is not an error, just what the plan allows; never call it a problem. On the Free plan,
-one line: "Pro: request it at <upgradeUrl> - no online payment yet." On a paid plan, nothing
-about upgrading.
+one line: "Pro: request it at <upgradeUrl> - no online payment yet." On Pro (or Unlimited),
+nothing about upgrading.
 
 Last line: \`<account.console>/account\` (the console, to manage keys, workspaces and plan).
 `;
@@ -721,10 +725,10 @@ Show the developer exactly this, nothing more:
 | Command | What it does |
 |---|---|
 | \`/likyly-help\` | This list |
-| \`/likyly-info\` | Which LIKYLY account is connected: account, workspace, key, plan (free or paid), and the Free and Pro limits side by side with what you use |
+| \`/likyly-info\` | Which LIKYLY account is connected: account, workspace, key, plan (Free or Pro), and the Free and Pro limits side by side with what you use |
 | \`/likyly-inventory\` | What LIKYLY added to this site: each recommendation block and its page, tracking, setup |
 | \`/likyly-pages\` | Where to see LIKYLY: one link per kind of page with a block (a product, a category, the cart...), local and live |
-| \`/likyly-impact [days]\` | What the recommendations bring: served, seen, clicked, purchases and revenue (Pro: longer history, daily trend, top products) |
+| \`/likyly-impact [days]\` | What the recommendations bring: served, seen, clicked, purchases and revenue, day by day and per product (Free: 30 days of history, Pro: 90) |
 | \`/likyly-model [catalog] [days]\` | The recommendation model: versions, which one is live, training date, performance |
 | \`/likyly-clear-cache [placement]\` | Shows fresh recommendations right away (otherwise they refresh within the hour) |
 | \`/likyly-uninstall\` | Removes LIKYLY from this project: shows what it will remove, asks on which branch |

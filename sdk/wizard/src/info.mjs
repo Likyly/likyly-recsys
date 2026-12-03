@@ -97,7 +97,7 @@ function signals({ limits, plan, planName }) {
   return out;
 }
 
-/** One limit, in words: "50", "no limit", "7 days", "yes"/"no". */
+/** One limit, in words: "50", "no limit", "30 days", "yes"/"no". */
 export function limitText(row, value) {
   if (row.included) return value ? "yes" : "no";
   if (value === null || value === undefined) return "no limit";
