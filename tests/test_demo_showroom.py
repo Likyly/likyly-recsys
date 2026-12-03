@@ -64,7 +64,7 @@ def test_the_refusal_reaches_the_browser(http, accounts):
 
 
 def test_the_demo_account_may_train_the_model(http, accounts):
-    response = http.post("/clients/me/generateModel?data_product_type=running", headers=accounts["demo"])
+    response = http.post("/clients/me/generateModel?data_product_type=paris-running", headers=accounts["demo"])
     assert response.status_code != 403
 
 
@@ -116,12 +116,11 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
     demo_showroom.seed_shopify(client_id)
     demo_showroom.seed_shopify(client_id)
     assert [p["slug"] for p in db.list_placements(client_id)] == demo_showroom._DISPLAY_ORDER
-    pdp = db.get_placement(client_id, "pdp-vous-aimerez-aussi")
-    assert pdp["business_rules"]["pinned_item_ids"] == demo_showroom.PINNED_ON_PRODUCT_PAGES
-    assert pdp["business_rules"]["exclude_current_item"] is True
+    similar = db.get_placement(client_id, "shopify-product-similar")
+    assert similar["business_rules"]["exclude_current_item"] is True and similar["product_type"] == demo_showroom.CATALOG
     assert db.get_client_self_by_id(client_id)["shopify_shop"] == demo_showroom.SHOPIFY_SHOP
     assert [k["name"] for k in db.list_site_public_keys(client_id)] == [demo_showroom.PIXEL_KEY_NAME]
-    assert db.catalog_labels(client_id) == {demo_showroom.CATALOG: demo_showroom.CATALOG_LABEL, demo_showroom.SHORTS_CATALOG: demo_showroom.SHORTS_LABEL}
+    assert db.catalog_labels(client_id) == {demo_showroom.CATALOG: demo_showroom.CATALOG_LABEL}
 
     now = datetime.now(timezone.utc)
     written = demo_showroom.refresh(client_id, now=now)
@@ -153,8 +152,44 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
     assert all(item["title"] for item in detail["top_items"])
     usage = http.get("/clients/me/usage", headers=headers).json()
     assert usage["product_count"] == len(demo_showroom.PRODUCTS) + len(demo_showroom.SHORTS)
-    with db.SessionLocal() as session:  # the shorts are browsed and bought too: their model can train
+    with db.SessionLocal() as session:  # the shorts are browsed and bought too, in the same catalog
         shorts = dict(session.execute(text(
-            "SELECT event_type, count(*) FROM interactions WHERE client_id = :c AND product_type = :p GROUP BY event_type"
-        ), {"c": client_id, "p": demo_showroom.SHORTS_CATALOG}).all())
+            "SELECT i.event_type, count(*) FROM interactions i JOIN id_map m ON m.client_id = i.client_id"
+            " AND m.product_type = i.product_type AND m.internal_id = i.work_id AND m.kind = :kind"
+            " WHERE i.client_id = :c AND i.product_type = :p AND m.external_id LIKE 'SHO-%' GROUP BY i.event_type"
+        ), {"c": client_id, "p": demo_showroom.CATALOG, "kind": db.KIND_ITEM}).all())
     assert shorts.get(db.VIEW, 0) > 50 and shorts.get(db.PURCHASE, 0) > 0
+
+
+def test_the_traffic_goes_to_the_products_the_store_sent(monkeypatch):
+    """Once the LIKYLY app sent the store's products (Shopify ids), the traffic is written on
+    those ids, found by handle; the made-up store's catalogs and blocks are gone."""
+    import ingestion
+    from schemas import ItemImportEntry
+    monkeypatch.setattr(demo_showroom, "HISTORY_DAYS", 1)
+    client_id, _, _ = db.create_client_for_supabase_user(name=f"li_{uuid.uuid4().hex[:16]}", supabase_user_id=f"s-{uuid.uuid4().hex[:6]}")
+    db.set_client_read_only(client_id, True)
+    db.set_client_plan(client_id, db.PLAN_PRO)
+    ingestion.upsert_items_batch(client_id, "running", [ItemImportEntry(item_id="RUN-001", title="Old", properties={})])
+    db.save_catalog(client_id, "running", "Chaussures de running")
+    shopify_ids = {pid: str(9_000_000_000 + n) for n, (pid, *_rest) in enumerate(demo_showroom.PRODUCTS + demo_showroom.SHORTS)}
+    outcome = ingestion.upsert_items_batch(client_id, demo_showroom.CATALOG, [
+        ItemImportEntry(item_id=shopify_ids[pid], title=title, properties={"type": "product", "handle": demo_showroom.handle_of(title), "in_stock": True})
+        for pid, title, *_rest in demo_showroom.PRODUCTS + demo_showroom.SHORTS
+    ])
+    assert outcome.succeeded == len(shopify_ids), outcome.errors
+    assert demo_showroom.shop_item_ids(client_id) == shopify_ids
+
+    demo_showroom.drop_made_up_store(client_id)
+    demo_showroom.seed_catalog(client_id)  # the store sent them: no demo copy
+    demo_showroom.seed_placements(client_id)
+    assert demo_showroom.refresh(client_id) > 0
+    assert db.list_catalog_names(client_id) == [demo_showroom.CATALOG]
+    with db.SessionLocal() as session:
+        written = {r[0] for r in session.execute(text(
+            "SELECT DISTINCT m.external_id FROM interactions i JOIN id_map m ON m.client_id = i.client_id"
+            " AND m.product_type = i.product_type AND m.internal_id = i.work_id AND m.kind = :kind WHERE i.client_id = :c"
+        ), {"c": client_id, "kind": db.KIND_ITEM}).all()}
+        shown = {i for r in session.execute(text("SELECT item_ids FROM recommendations WHERE client_id = :c"), {"c": client_id}).all() for i in r[0]}
+    assert written and written <= set(shopify_ids.values())
+    assert shown and shown <= set(shopify_ids.values())

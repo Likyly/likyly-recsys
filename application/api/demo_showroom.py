@@ -1,8 +1,14 @@
-"""The prospects' demo workspace (the "showroom"): "Paris Running", a made-up Shopify running store
-whose console is full - catalog, four placements, 90 days of recommendations, clicks, carts and
-orders, a trained model -
-for anyone given the demo sign-in to look around. The workspace is read-only (clients.read_only,
-app.py's read_only_workspace_middleware): nobody can change it.
+"""The prospects' demo workspace (the "showroom"): "Paris Running", a Shopify running store whose
+console is full - catalog, the LIKYLY app's five blocks, 90 days of recommendations, clicks, carts
+and orders, a trained model - for anyone given the demo sign-in to look around. The workspace is
+read-only (clients.read_only, app.py's read_only_workspace_middleware): nobody can change it.
+
+The store is real: paris-running.myshopify.com, a Shopify development store holding the products
+below (filled by scripts/demo_showroom_shopify.py), with the LIKYLY app for Shopify installed and
+connected to this workspace. The app sends the catalog (item id = the Shopify product id, catalog
+named after the shop) and creates its blocks, as for any shop; this module finds each product's
+Shopify id by its handle and writes the made-up traffic on those ids and blocks. Without the store
+(tests, a fresh database) it writes the same products itself, under their demo ids.
 
 Not the same account as demo@likyly.com (scripts/demo_traffic.py), which the Claude and ChatGPT
 directory reviewers sign in with and write to.
@@ -13,12 +19,12 @@ writes for a real shop. The refresh fills in every hour of the last 90 days stil
 writes the last few hours again up to now (every row has an id, so nothing is written twice): the
 dashboard always ends now, and each placement's health sees calls minutes old. It runs at setup and
 then every 10 minutes from the API process (start_hourly_refresh). Older demo rows are deleted, so
-the demo stays light.
+the demo stays light. Visits to the real store add their own rows, as on any shop.
 
     # creates (or repairs) the account and its workspace; the password is read from the environment
     docker exec -e DEMO_SHOWROOM_PASSWORD='...' -e PYTHONPATH=/srv/application/utils:/srv/application/api \
         recsys-api python /srv/application/api/demo_showroom.py setup --email demo-shop@likyly.com
-    # fills in the missing hours now (the API also does it every hour)
+    # fills in the missing hours now (the API also does it every 10 minutes)
     docker exec -e PYTHONPATH=/srv/application/utils:/srv/application/api recsys-api \
         python /srv/application/api/demo_showroom.py refresh
 """
@@ -28,9 +34,11 @@ import logging
 import math
 import os
 import random
+import re
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -47,11 +55,11 @@ import db  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-CATALOG = "running"
-CATALOG_LABEL = "Chaussures de running"
-DISPLAY_NAME = "Paris Running"
-# The made-up Shopify store the workspace is tied to, as the LIKYLY app for Shopify ties a real one.
 SHOPIFY_SHOP = "paris-running.myshopify.com"
+# The catalog the LIKYLY app for Shopify names after the shop (catalogNameOf in likyly-shopify).
+CATALOG = "paris-running"
+CATALOG_LABEL = "Paris Running"
+DISPLAY_NAME = "Paris Running"
 PIXEL_KEY_NAME = "Pixel Shopify"  # the key the console's purchase-tracking panel puts in the pixel
 RECENT_HOURS = 6  # written again on every refresh, up to now
 CURRENCY = "EUR"
@@ -59,6 +67,9 @@ HISTORY_DAYS = 90
 KEEP_DAYS = 100  # demo rows older than this are deleted
 IMAGE_BASE = "https://www.likyly.com/demo-data/running"
 _LOCK_KEY = 7_270_150_090  # one refresh at a time, across processes
+# What the showroom held before the real store: two made-up catalogs and four blocks of its own.
+_OLD_CATALOGS = ("running", "shorts")
+_OLD_PLACEMENTS = ("pdp-vous-aimerez-aussi", "panier-complementaire", "accueil-pour-vous", "apres-achat")
 
 # (id, title, category, brand, price, description). Made-up brands and models.
 PRODUCTS: list[tuple[str, str, str, str, float, str]] = [
@@ -83,10 +94,8 @@ PRODUCTS: list[tuple[str, str, str, str, float, str]] = [
     ("RUN-019", "Norvane Skystride Elite", "Compétition", "Norvane", 249.0, "Plaque carbone et mousse très légère pour les courses sur route."),
     ("RUN-020", "Norvane Balance 12", "Stabilité", "Norvane", 139.0, "Amorti équilibré et soutien médial pour les coureurs réguliers."),
 ]
-# The same store's second catalog, sent by the same Shopify app: sport shorts. Browsed and bought on
-# their own (no recommendation block yet), enough for its model to train.
-SHORTS_CATALOG = "shorts"
-SHORTS_LABEL = "Shorts de sport"
+# The store's sport shorts, in the same catalog (the app sends the whole shop): mostly browsed and
+# bought on their own, put forward next to the shoes by "bought together" and the cart.
 SHORTS_IMAGE_BASE = "https://www.likyly.com/demo-data/shorts"
 SHORTS: list[tuple[str, str, str, str, float, str]] = [
     ("SHO-001", "Aerolune Split Short", "Compétition", "Aerolune", 55.0, "Short fendu ultra-léger pour les courses rapides et les séances sur piste."),
@@ -105,19 +114,69 @@ SHORTS: list[tuple[str, str, str, str, float, str]] = [
 _SHORT = {p[0]: p for p in SHORTS}
 _BASE_SHORTS_VIEWS_PER_DAY = 70
 
-_PRODUCT = {p[0]: p for p in PRODUCTS}
-_BY_CATEGORY: dict[str, list[str]] = {}
+_PRODUCT = {p[0]: p for p in PRODUCTS + SHORTS}
+_BY_CATEGORY: dict[str, list[str]] = {}  # the shoes, by category: the visitors' tastes
 for _p in PRODUCTS:
     _BY_CATEGORY.setdefault(_p[2], []).append(_p[0])
+_SHORTS_BY_CATEGORY: dict[str, list[str]] = {}
+for _p in SHORTS:
+    _SHORTS_BY_CATEGORY.setdefault(_p[2], []).append(_p[0])
+# The shorts a runner of each taste goes for first.
+_SHORTS_FOR_TASTE = {
+    "Compétition": ["Compétition", "Entraînement"],
+    "Neutre": ["Entraînement", "Longue distance", "Trail"],
+    "Stabilité": ["Entraînement", "Longue distance"],
+}
+_SHOES = [p[0] for p in PRODUCTS]
+_SHORTS_IDS = [p[0] for p in SHORTS]
 
-# slug, name, context, strategy, limit, share of the traffic, CTR per item shown, carts per click,
-# orders per cart.
+
+def handle_of(title: str) -> str:
+    """The product's handle in the Shopify store: its title, lower case, dashes for the rest."""
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
+
+
+# The LIKYLY app for Shopify's blocks (likyly-shopify app/likyly/blocks.ts), as it creates them at
+# connection: slug -> placement. Written here too for a workspace without the store (tests).
+_PRODUCTS_ONLY = {"in_stock_only": True, "include_attributes": [{"attribute": "type", "values": ["product"]}]}
+APP_BLOCKS: dict[str, dict] = {
+    "shopify-product-similar": {
+        "name": "You may also like (Shopify product page)", "context_type": "product_page", "strategy": "content",
+        "fallback_strategy": "popular", "limit": 4, "signals": {"required": ["current_item_id"], "optional": []},
+        "business_rules": {"exclude_current_item": True, "one_per_group": True, "closest_color": True}, "filters": _PRODUCTS_ONLY,
+    },
+    "shopify-bought-together": {
+        "name": "Frequently bought together (Shopify product page)", "context_type": "product_page", "strategy": "also_bought",
+        "fallback_strategy": "content", "limit": 2, "signals": {"required": ["current_item_id"], "optional": ["session_id", "user_id"]},
+        "business_rules": {"exclude_current_item": True, "one_per_group": True}, "filters": _PRODUCTS_ONLY,
+    },
+    "shopify-for-you": {
+        "name": "Recommended for you (Shopify)", "context_type": "product_page", "strategy": "personalized",
+        "fallback_strategy": "popular", "limit": 4, "signals": {"required": [], "optional": ["current_item_id", "user_id", "session_id"]},
+        "business_rules": {"exclude_current_item": True, "one_per_group": True, "closest_color": True}, "filters": _PRODUCTS_ONLY,
+    },
+    "shopify-trending": {
+        "name": "Trending now (Shopify home and collections)", "context_type": "listing_page", "strategy": "popular",
+        "limit": 4, "signals": {"required": [], "optional": ["session_id", "user_id"]},
+        "business_rules": {"one_per_group": True}, "filters": _PRODUCTS_ONLY,
+    },
+    "shopify-cart-complete": {
+        "name": "Complete your cart (Shopify cart page)", "context_type": "cart", "strategy": "auto",
+        "fallback_strategy": "popular", "limit": 4, "signals": {"required": [], "optional": ["cart_item_ids", "session_id", "user_id"]},
+        "business_rules": {"exclude_cart_items": True, "one_per_group": True}, "filters": _PRODUCTS_ONLY,
+    },
+}
+
+# slug, share of the traffic, CTR per item shown, carts per click, orders per cart.
 PLACEMENTS = [
-    ("pdp-vous-aimerez-aussi", "Vous aimerez aussi (fiche produit)", "product_page", "auto", 4, 0.42, 0.046, 0.30, 0.52),
-    ("panier-complementaire", "Complétez votre panier", "cart", "also_bought", 4, 0.20, 0.052, 0.38, 0.60),
-    ("accueil-pour-vous", "Recommandé pour vous (accueil)", "homepage", "personalized", 8, 0.26, 0.021, 0.22, 0.42),
-    ("apres-achat", "Après l'achat (e-mail et compte)", "account", "collaborative", 4, 0.12, 0.031, 0.26, 0.46),
+    ("shopify-product-similar", 0.34, 0.046, 0.30, 0.52),
+    ("shopify-bought-together", 0.14, 0.060, 0.40, 0.55),
+    ("shopify-for-you", 0.16, 0.030, 0.25, 0.45),
+    ("shopify-trending", 0.22, 0.028, 0.22, 0.42),
+    ("shopify-cart-complete", 0.14, 0.050, 0.38, 0.60),
 ]
+_ON_PRODUCT_PAGE = {"shopify-product-similar", "shopify-bought-together", "shopify-for-you"}
 
 # Relative traffic per hour of the day (Paris time is UTC+1 in winter: close enough for a demo).
 _HOURLY = [0.15, 0.08, 0.05, 0.04, 0.05, 0.1, 0.25, 0.5, 0.75, 0.85, 0.9, 1.0,
@@ -127,8 +186,8 @@ _BASE_SERVED_PER_DAY = 190
 _USERS = 650
 # The strategy that "produced" each placement's items, as the recommendations table records it.
 _STRATEGY_USED = {
-    "pdp-vous-aimerez-aussi": "content", "panier-complementaire": "also_bought",
-    "accueil-pour-vous": "collaborative", "apres-achat": "collaborative",
+    "shopify-product-similar": "content", "shopify-bought-together": "also_bought",
+    "shopify-for-you": "collaborative", "shopify-trending": "popular", "shopify-cart-complete": "also_bought",
 }
 # Traffic grows from this date on, fast at first, then more slowly (never jumps from one day to
 # the next: an hour once written is never generated again).
@@ -160,19 +219,29 @@ def _pick(rng: random.Random, pool: list[str], k: int, exclude: set[str]) -> lis
     return chosen
 
 
+def _shorts_for(taste: str) -> list[str]:
+    return [i for c in _SHORTS_FOR_TASTE[taste] for i in _SHORTS_BY_CATEGORY[c]]
+
+
 def _recommended(rng: random.Random, placement: str, anchor: Optional[str], taste: str, limit: int) -> list[str]:
-    """Plausible items for a placement: the anchor's category first on a product page, the
-    visitor's favourite category at home, other categories next to what is in the cart."""
+    """Plausible items for a block: the anchor's own kind and category for "similar", the other
+    kind (shorts with shoes, shoes with shorts) for "bought together" and the cart, the visitor's
+    taste for "for you", the best sellers for "trending"."""
     exclude = {anchor} if anchor else set()
-    if placement == "panier-complementaire" and anchor:
-        own = _PRODUCT[anchor][2]
-        others = [i for c, items in _BY_CATEGORY.items() if c != own for i in items]
-        first = _pick(rng, others, limit - 1, exclude)
-        return first + _pick(rng, _BY_CATEGORY[own], limit - len(first), exclude | set(first))
-    category = _PRODUCT[anchor][2] if anchor else taste
-    first = _pick(rng, _BY_CATEGORY[category], min(limit, 3 if anchor else limit // 2 + 1), exclude)
-    every = [p[0] for p in PRODUCTS]
-    return first + _pick(rng, every, limit - len(first), exclude | set(first))
+    is_short = anchor in _SHORT if anchor else False
+    if placement == "shopify-product-similar" and anchor:
+        own = _SHORTS_BY_CATEGORY if is_short else _BY_CATEGORY
+        first = _pick(rng, own[_PRODUCT[anchor][2]], 3, exclude)
+        return first + _pick(rng, _SHORTS_IDS if is_short else _SHOES, limit - len(first), exclude | set(first))
+    if placement in ("shopify-bought-together", "shopify-cart-complete") and anchor:
+        other = _SHOES if is_short else _shorts_for(_PRODUCT[anchor][2])
+        first = _pick(rng, other, max(1, limit // 2), exclude)
+        same = _SHORTS_IDS if is_short else _BY_CATEGORY[_PRODUCT[anchor][2]]
+        return first + _pick(rng, same, limit - len(first), exclude | set(first))
+    if placement == "shopify-trending":
+        return _pick(rng, _SHOES + _SHORTS_IDS[:6], limit, exclude)
+    first = _pick(rng, _BY_CATEGORY[taste], limit // 2 + 1, exclude)
+    return first + _pick(rng, _shorts_for(taste) + _SHOES, limit - len(first), exclude | set(first))
 
 
 def _day_factor(day_index: int, weekday: int) -> float:
@@ -183,9 +252,10 @@ def _day_factor(day_index: int, weekday: int) -> float:
 
 
 def generate_hour(hour_start: datetime, client_id: int = 0) -> tuple[list[dict], list[dict]]:
-    """The recommendations and events of one hour (UTC): (recommendation rows, event rows with
-    external ids). Deterministic: the same hour always gives the same rows. The workspace's id is
-    part of the recommendation ids, which are unique across every workspace."""
+    """The recommendations and events of one hour (UTC), under the demo item ids (RUN-001...):
+    (recommendation rows, event rows with external ids). Deterministic: the same hour always gives
+    the same rows. The workspace's id is part of the recommendation ids, which are unique across
+    every workspace."""
     rng = random.Random(f"showroom-{hour_start.isoformat()}")
     day_index = (hour_start.date() - _TREND_ORIGIN.date()).days
     expected = _BASE_SERVED_PER_DAY * _day_factor(day_index, hour_start.weekday()) * _HOURLY[hour_start.hour] / sum(_HOURLY)
@@ -194,16 +264,19 @@ def generate_hour(hour_start: datetime, client_id: int = 0) -> tuple[list[dict],
     recs: list[dict] = []
     events: list[dict] = []
     for n in range(served):
-        slug, _name, _context, _strategy, limit, *_ = rng.choices(PLACEMENTS, weights=[p[5] for p in PLACEMENTS])[0]
-        ctr, cart_rate, order_rate = next(p[6:] for p in PLACEMENTS if p[0] == slug)
+        slug, _share, ctr, cart_rate, order_rate = rng.choices(PLACEMENTS, weights=[p[1] for p in PLACEMENTS])[0]
+        limit = APP_BLOCKS[slug]["limit"]
         at = hour_start + timedelta(seconds=rng.randrange(3300))
-        identified = slug == "apres-achat" or rng.random() < 0.38
+        identified = rng.random() < (0.6 if slug == "shopify-for-you" else 0.38)
         user, taste = rng.choice(USERS) if identified else (None, rng.choice(list(_BY_CATEGORY)))
         session = f"sess-{stamp}-{n:03d}"
         who = {"user_id": user, "session_id": session}
-        anchor = rng.choice(PRODUCTS)[0] if slug in ("pdp-vous-aimerez-aussi", "panier-complementaire") else None
-        if anchor and slug == "pdp-vous-aimerez-aussi":
-            anchor = rng.choice(_BY_CATEGORY[taste]) if rng.random() < 0.6 else anchor
+        anchor = None
+        if slug in _ON_PRODUCT_PAGE or slug == "shopify-cart-complete":
+            # Mostly shoes, of the visitor's taste more often than not; a short now and then.
+            anchor = rng.choice(_SHORTS_IDS) if rng.random() < 0.18 else (
+                rng.choice(_BY_CATEGORY[taste]) if rng.random() < 0.6 else rng.choice(_SHOES))
+        if slug in _ON_PRODUCT_PAGE:
             events.append({"type": db.VIEW, "item_id": anchor, "at": at - timedelta(seconds=5), **who})
         items = _recommended(rng, slug, anchor, taste, limit)
         rec_id = f"rec_demo{client_id}_{stamp}_{n:03d}"
@@ -253,28 +326,25 @@ def generate_hour(hour_start: datetime, client_id: int = 0) -> tuple[list[dict],
     # Every event gets an id, so the hours written again are never written twice.
     for index, event in enumerate(events):
         event.setdefault("event_id", f"demo{client_id}-{stamp}-{index:05d}")
-    return recs, events
+    return recs, events + _shorts_browsing(hour_start, client_id)
 
 
-def generate_shorts_hour(hour_start: datetime, client_id: int = 0) -> list[dict]:
-    """The shorts catalog's events of one hour: visitors browsing and buying shorts (views, add to
-    cart, purchases), the shoe buyers' tastes carrying over. Deterministic, like generate_hour."""
+def _shorts_browsing(hour_start: datetime, client_id: int) -> list[dict]:
+    """Visitors browsing and buying shorts on their own (views, add to cart, purchases), the shoe
+    buyers' tastes carrying over. Deterministic, like generate_hour (a generator of its own)."""
     rng = random.Random(f"showroom-shorts-{hour_start.isoformat()}")
     day_index = (hour_start.date() - _TREND_ORIGIN.date()).days
     expected = _BASE_SHORTS_VIEWS_PER_DAY * _day_factor(day_index, hour_start.weekday()) * _HOURLY[hour_start.hour] / sum(_HOURLY)
     visits = max(0, round(rng.gauss(expected, math.sqrt(expected) + 0.5)))
     stamp = hour_start.strftime("%Y%m%d%H")
-    by_category: dict[str, list[str]] = {}
-    for short in SHORTS:
-        by_category.setdefault(short[2], []).append(short[0])
     events: list[dict] = []
     for n in range(visits):
         identified = rng.random() < 0.45
         user = rng.choice(USERS)[0] if identified else None
         who = {"user_id": user, "session_id": f"sess-{stamp}-short-{n:03d}"}
-        category = rng.choice(list(by_category))
+        pool = _SHORTS_BY_CATEGORY[rng.choice(list(_SHORTS_BY_CATEGORY))]
         at = hour_start + timedelta(seconds=rng.randrange(3300))
-        for step, item in enumerate(_pick(rng, by_category[category], min(len(by_category[category]), rng.choice([1, 2, 3])), set())):
+        for step, item in enumerate(_pick(rng, pool, min(len(pool), rng.choice([1, 2, 3])), set())):
             seen_at = at + timedelta(seconds=40 * step)
             events.append({"type": db.VIEW, "item_id": item, "at": seen_at, **who})
             # About 50 orders a month: with the shoes, the store stays near 70 % of the Pro plan's cap.
@@ -292,11 +362,33 @@ def generate_shorts_hour(hour_start: datetime, client_id: int = 0) -> list[dict]
     return events
 
 
-def _write_hour(client_id: int, recs: list[dict], events: list[dict], catalog: str = CATALOG) -> None:
-    items = db.resolve_internal_ids(client_id, catalog, db.KIND_ITEM, [e["item_id"] for e in events], create=True)
-    users = db.resolve_internal_ids(client_id, catalog, db.KIND_USER, [e["user_id"] for e in events if e.get("user_id")], create=True)
+def shop_item_ids(client_id: int) -> dict[str, str]:
+    """Each demo product's item id in the workspace: the Shopify product id the app sent, found by
+    the product's handle; the demo id itself when the store did not send it (no store)."""
+    handles = {handle_of(p[1]): p[0] for p in PRODUCTS + SHORTS}
+    with db.SessionLocal() as session:
+        rows = session.execute(text(
+            "SELECT m.external_id, p.properties->>'handle' FROM products p JOIN id_map m"
+            " ON m.client_id = p.client_id AND m.product_type = p.product_type AND m.internal_id = p.work_id AND m.kind = :kind"
+            " WHERE p.client_id = :c AND p.product_type = :catalog AND p.properties->>'handle' = ANY(:handles)"
+        ), {"kind": db.KIND_ITEM, "c": client_id, "catalog": CATALOG, "handles": list(handles)}).all()
+    found: dict[str, str] = {}
+    for external, handle in rows:
+        pid = handles[handle]
+        if external != pid or pid not in found:  # the store's own id wins over a demo copy
+            found[pid] = external
+    return {pid: found.get(pid, pid) for pid in handles.values()}
+
+
+def _write_hour(client_id: int, recs: list[dict], events: list[dict], ids: Optional[dict[str, str]] = None) -> None:
+    ids = ids or {}
+    shop = lambda item: ids.get(item, item) if item else item  # noqa: E731
+    recs = [{**r, "item_id": shop(r["item_id"]), "item_ids": [shop(i) for i in r["item_ids"]]} for r in recs]
+    events = [{**e, "item_id": shop(e["item_id"])} for e in events]
+    items = db.resolve_internal_ids(client_id, CATALOG, db.KIND_ITEM, [e["item_id"] for e in events], create=True)
+    users = db.resolve_internal_ids(client_id, CATALOG, db.KIND_USER, [e["user_id"] for e in events if e.get("user_id")], create=True)
     rows = [{
-        "client_id": client_id, "product_type": catalog, "event_type": e["type"], "work_id": items[e["item_id"]],
+        "client_id": client_id, "product_type": CATALOG, "event_type": e["type"], "work_id": items[e["item_id"]],
         "user_id": users[e["user_id"]] if e.get("user_id") else None, "session_id": e.get("session_id"),
         "quantity": e.get("quantity", 1), "occurred_at": e["at"], "event_id": e.get("event_id"),
         "recommendation_id": e.get("recommendation_id"), "placement": e.get("placement"),
@@ -314,7 +406,7 @@ def _write_hour(client_id: int, recs: list[dict], events: list[dict], catalog: s
 
 
 def showroom_client_id() -> Optional[int]:
-    """The read-only workspace holding the demo running catalog, if it exists."""
+    """The read-only workspace holding the demo store's catalog, if it exists."""
     with db.SessionLocal() as session:
         row = session.execute(text(
             "SELECT c.id FROM clients c WHERE c.read_only AND EXISTS ("
@@ -325,20 +417,14 @@ def showroom_client_id() -> Optional[int]:
 
 
 def _hours_done(client_id: int, since: datetime) -> set[datetime]:
+    """The hours that already have demo traffic (visits to the real store do not count)."""
     with db.SessionLocal() as session:
         rows = session.execute(text(
-            "SELECT DISTINCT date_trunc('hour', created_at) FROM recommendations"
-            " WHERE client_id = :client_id AND created_at >= :since"
+            "SELECT date_trunc('hour', created_at) FROM recommendations"
+            " WHERE client_id = :client_id AND created_at >= :since AND recommendation_id LIKE 'rec_demo%'"
+            " UNION SELECT date_trunc('hour', occurred_at) FROM interactions"
+            " WHERE client_id = :client_id AND occurred_at >= :since AND event_id LIKE 'demo%'"
         ), {"client_id": client_id, "since": since}).all()
-    return {row[0].astimezone(timezone.utc) for row in rows}
-
-
-def _shorts_hours_done(client_id: int, since: datetime) -> set[datetime]:
-    with db.SessionLocal() as session:
-        rows = session.execute(text(
-            "SELECT DISTINCT date_trunc('hour', occurred_at) FROM interactions"
-            " WHERE client_id = :client_id AND product_type = :catalog AND occurred_at >= :since"
-        ), {"client_id": client_id, "catalog": SHORTS_CATALOG, "since": since}).all()
     return {row[0].astimezone(timezone.utc) for row in rows}
 
 
@@ -358,7 +444,7 @@ def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
             return None
         try:
             done = _hours_done(client_id, origin)
-            shorts_done = _shorts_hours_done(client_id, origin)
+            ids = shop_item_ids(client_id)
             written = 0
             hour = origin
             while hour <= last:
@@ -367,12 +453,8 @@ def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
                     recs = [r for r in recs if r["created_at"] <= now]
                     events = [e for e in events if e["at"] <= now]
                     if recs or events:
-                        _write_hour(client_id, recs, events)
+                        _write_hour(client_id, recs, events, ids)
                         written += hour not in done
-                if hour not in shorts_done or hour >= recent:
-                    shorts = [e for e in generate_shorts_hour(hour, client_id) if e["at"] <= now]
-                    if shorts:
-                        _write_hour(client_id, [], shorts, catalog=SHORTS_CATALOG)
                 hour += timedelta(hours=1)
             cutoff = now - timedelta(days=KEEP_DAYS)
             with db.SessionLocal() as session:
@@ -385,98 +467,92 @@ def refresh(client_id: int, now: Optional[datetime] = None) -> Optional[int]:
 
 
 def retrain_if_due(client_id: int, now: Optional[datetime] = None) -> bool:
-    """One automatic training a day per catalog, as a busy shop gets - the model page shows a
-    living history. True when at least one catalog was trained."""
+    """One automatic training a day, as a busy shop gets - the model page shows a living history.
+    True when the model was trained."""
     now = now or datetime.now(timezone.utc)
-    trained = False
-    for catalog in (CATALOG, SHORTS_CATALOG):
-        latest = db.get_latest_model_version(client_id, catalog)
-        trained_at = (latest or {}).get("trained_at")
-        if trained_at and now - trained_at < timedelta(hours=23):
-            continue
-        from modelData import train_and_maybe_promote_model
-        # The first training searches its settings (a few minutes); the daily ones reuse the live
-        # version's, which takes seconds.
-        active = db.get_active_model_version(client_id, catalog)
-        settings = {key: active[key] for key in ("factors", "regularization", "iterations")} if active else {}
-        try:
-            train_and_maybe_promote_model(catalog, client_id=client_id, triggered_by=db.AUTO, **settings)
-            trained = True
-        except Exception:
-            logger.exception("demo showroom: training %s failed", catalog)
-    return trained
+    latest = db.get_latest_model_version(client_id, CATALOG)
+    trained_at = (latest or {}).get("trained_at")
+    if trained_at and now - trained_at < timedelta(hours=23):
+        return False
+    from modelData import train_and_maybe_promote_model
+    # The first training searches its settings (a few minutes); the daily ones reuse the live
+    # version's, which takes seconds.
+    active = db.get_active_model_version(client_id, CATALOG)
+    settings = {key: active[key] for key in ("factors", "regularization", "iterations")} if active else {}
+    try:
+        train_and_maybe_promote_model(CATALOG, client_id=client_id, triggered_by=db.AUTO, **settings)
+        return True
+    except Exception:
+        logger.exception("demo showroom: training %s failed", CATALOG)
+        return False
 
 
 def seed_catalog(client_id: int) -> None:
+    """The store's products as the app sends them, under their demo ids, when the store sent none
+    (no store: tests, a fresh database). Once the store is connected, the app's full sync has them
+    all, under their Shopify ids, and removes these copies."""
     import ingestion
     from schemas import ItemImportEntry
+    if any(pid != item_id for pid, item_id in shop_item_ids(client_id).items()):
+        db.save_catalog(client_id, CATALOG, CATALOG_LABEL)
+        return
     entries = [
         ItemImportEntry(item_id=pid, title=title, description=description, properties={
-            "category": category, "brand": brand, "price": price, "currency": CURRENCY,
-            "image": f"{IMAGE_BASE}/{pid}.jpg", "url": f"https://{SHOPIFY_SHOP}/products/{pid.lower()}",
+            "type": "product", "handle": handle_of(title), "url": f"https://{SHOPIFY_SHOP}/products/{handle_of(title)}",
+            "category": category, "categories": [category], "vendor": brand, "tags": ["shorts" if pid in _SHORT else "chaussures", category],
+            "price": price, "currency": CURRENCY, "in_stock": True, "group_id": handle_of(title),
+            "image": f"{SHORTS_IMAGE_BASE}/{pid}.svg" if pid in _SHORT else f"{IMAGE_BASE}/{pid}.jpg",
         })
-        for pid, title, category, brand, price, description in PRODUCTS
+        for pid, title, category, brand, price, description in PRODUCTS + SHORTS
     ]
     ingestion.upsert_items_batch(client_id, CATALOG, entries)
     db.save_catalog(client_id, CATALOG, CATALOG_LABEL)
-    shorts = [
-        ItemImportEntry(item_id=pid, title=title, description=description, properties={
-            "category": category, "brand": brand, "price": price, "currency": CURRENCY,
-            "image": f"{SHORTS_IMAGE_BASE}/{pid}.svg", "url": f"https://{SHOPIFY_SHOP}/products/{pid.lower()}",
-        })
-        for pid, title, category, brand, price, description in SHORTS
-    ]
-    ingestion.upsert_items_batch(client_id, SHORTS_CATALOG, shorts)
-    db.save_catalog(client_id, SHORTS_CATALOG, SHORTS_LABEL)
 
 
-# The order the console lists the placements in (newest first): the product page, the home page,
-# the cart, after the purchase.
-_DISPLAY_ORDER = ["pdp-vous-aimerez-aussi", "accueil-pour-vous", "panier-complementaire", "apres-achat"]
-PINNED_ON_PRODUCT_PAGES = ["RUN-015", "RUN-003"]  # the new carbon racer, the best-selling trainer
+# The order the console lists the blocks in (newest first), as the app's Blocks page does.
+_DISPLAY_ORDER = list(APP_BLOCKS)
 
 
 def seed_placements(client_id: int) -> None:
+    """The app's blocks (created by the app at connection; created here when it is not
+    connected), dated from the start of the store's history, in the app's order."""
     import placement_service
     from schemas import PlacementCreate
-    for slug, name, context, strategy, limit, *_ in PLACEMENTS:
-        if db.get_placement(client_id, slug) is not None:
-            continue
-        signals = {"required": ["current_item_id"], "optional": ["session_id", "user_id"]} if context == "product_page" else (
-            {"required": ["cart_item_ids"], "optional": ["session_id", "user_id"]} if context == "cart" else
-            {"required": [], "optional": ["session_id", "user_id"]})
-        placement_service.create_placement(client_id, PlacementCreate.model_validate({
-            "slug": slug, "name": name, "context_type": context, "product_type": CATALOG, "limit": limit,
-            "strategy": strategy, "signals": signals, "business_rules": {"exclude_current_item": context == "product_page"},
-        }))
-    # The product page block puts two products forward, so the console shows what that looks like.
-    from schemas import PlacementUpdate
-    pdp = db.get_placement(client_id, "pdp-vous-aimerez-aussi")
-    rules = (pdp or {}).get("business_rules") or {}
-    if pdp is not None and not rules.get("pinned_item_ids"):
-        placement_service.update_placement(client_id, "pdp-vous-aimerez-aussi", PlacementUpdate.model_validate(
-            {"business_rules": {**rules, "pinned_item_ids": PINNED_ON_PRODUCT_PAGES}}
-        ))
-    base = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    for slug, block in APP_BLOCKS.items():
+        if db.get_placement(client_id, slug) is None:
+            placement_service.create_placement(client_id, PlacementCreate.model_validate({"slug": slug, "product_type": CATALOG, **block}))
     with db.SessionLocal() as session:
         for rank, slug in enumerate(_DISPLAY_ORDER):
             session.execute(text("UPDATE placements SET created_at = :at WHERE client_id = :c AND slug = :slug"),
-                            {"at": base - timedelta(minutes=rank), "c": client_id, "slug": slug})
+                            {"at": _TREND_ORIGIN - timedelta(minutes=rank), "c": client_id, "slug": slug})
         session.commit()
 
 
+def drop_made_up_store(client_id: int) -> None:
+    """What the showroom held before the real store: its two catalogs (items, people, traffic,
+    models) and its four blocks."""
+    for slug in _OLD_PLACEMENTS:
+        db.delete_placement(client_id, slug)
+    for catalog in _OLD_CATALOGS:
+        db.erase_catalog_data(client_id, catalog)
+        db.forget_catalog(client_id, catalog)
+        with db.SessionLocal() as session:
+            session.execute(text("DELETE FROM model_versions WHERE client_id = :c AND product_type = :p"), {"c": client_id, "p": catalog})
+            session.commit()
+
+
 def seed_shopify(client_id: int) -> None:
-    """Tied to its made-up Shopify store, with the public key of the store's purchase pixel - what
-    the LIKYLY app for Shopify and the console's purchase-tracking panel set up on a real one."""
+    """Tied to its Shopify store (the app does it at connection), with the public key of the
+    console's purchase-tracking panel."""
     db.link_platform_shop(client_id, "shopify", SHOPIFY_SHOP)
     if not any(k["name"] == PIXEL_KEY_NAME and not k.get("revoked_at") for k in db.list_site_public_keys(client_id)):
         db.create_site_public_key(client_id, PIXEL_KEY_NAME)
 
 
 def backdate_workspace(client_id: int) -> None:
-    """The workspace and its keys date from the start of the made-up history, as a shop's would:
+    """The workspace and its keys date from the start of the store's history, as a shop's would:
     a key "issued" after the last call of a quiet placement made its health say the site no longer
-    showed the block."""
+    showed the block. Run again after the app connects (it gets keys made for the shop)."""
     with db.SessionLocal() as session:
         session.execute(text(
             "UPDATE clients SET created_at = :at, public_key_rotated_at = :at, secret_key_rotated_at = :at WHERE id = :c"
@@ -494,10 +570,11 @@ def reset_traffic(client_id: int) -> None:
 
 
 def prepare_workspace(client_id: int) -> None:
-    """Everything but the account: plan, name, catalog, placements, history, model."""
+    """Everything but the account: plan, name, catalog, blocks, history, model."""
     db.set_client_plan(client_id, db.PLAN_PRO)
     db.set_client_display_name(client_id, DISPLAY_NAME)
     db.set_client_read_only(client_id, True)
+    drop_made_up_store(client_id)
     seed_catalog(client_id)
     seed_placements(client_id)
     seed_shopify(client_id)
