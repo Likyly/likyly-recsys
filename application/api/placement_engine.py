@@ -158,6 +158,12 @@ def run_placement(placement: dict[str, Any], context: dict[str, Any], count: int
         )
         return PlacementResult(result.strategy, result.records, result.attempted)
 
+    if strategy == "content" and blend_session and not context.get("user_id"):
+        # Pro: the visit counts on a "content" product-page block too (see rec.content_with_session).
+        mixed = rec.content_with_session(client_id, product_type, context.get("current_item_id"), _effective_session_id(context), count)
+        if mixed:
+            return PlacementResult(rec.CONTENT_SESSION, mixed, [rec.CONTENT_SESSION])
+
     signals = resolve_context_signals(client_id, product_type, context)
     attempted = [strategy]
     warnings: list[str] = []

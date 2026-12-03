@@ -557,6 +557,22 @@ def blend_content_session(client_id: int, product_type: str, anchor: int, histor
     return merged
 
 
+def content_with_session(client_id: int, product_type: str, item_id: Optional[str], session_id: Optional[str], count: int) -> list[dict]:
+    """A "content" placement on a Pro plan (the product-page blocks the Shopify app and the
+    WordPress plugin create): an anonymous visitor who already looked at other products gets the
+    current product's neighbours mixed with their session, as on an "auto" placement. [] when
+    there is nothing to mix (no product, no other product seen): the placement runs as usual."""
+    if not item_id or not session_id:
+        return []
+    anchor = resolve_internal_ids(client_id, product_type, KIND_ITEM, [item_id]).get(item_id)
+    if anchor is None or anchor not in set(get_data(product_type, None, None, client_id=client_id)['work_id'].tolist()):
+        return []
+    history = [h for h in get_recent_viewed_work_ids_for_session(client_id, product_type, session_id, limit=10) if h != anchor]
+    if not history:
+        return []
+    return blend_content_session(client_id, product_type, anchor, history, count)
+
+
 def _run_step(step, client_id, product_type, count, *, user, anchor, viewed, history, exclude) -> list[dict]:
     if step == HYBRID:
         return rec_hybrid(client_id, product_type, user, anchor, count)

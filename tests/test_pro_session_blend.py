@@ -50,3 +50,24 @@ def test_free_keeps_to_the_product(http, seeded):
     response = recommend(http, seeded, {"current_item_id": "SKU-NIKE-001", "session_id": "sess_boots"})
     assert response.json()["strategy_used"] == "content"
     assert response.headers["X-Likyly-Cache"] == "MISS"
+
+
+def test_pro_mixes_on_a_content_block_too(http, seeded):
+    """The product-page blocks the Shopify app and the WordPress plugin create are "content":
+    the visit counts there as well, on Pro only; a signed-in customer keeps the product's neighbours."""
+    db.set_client_plan(seeded.client_id, db.PLAN_PRO)
+    create_pdp_placement(http, seeded, strategy="content", fallback_strategy="popular")
+    browse_boots(http, seeded, "sess_boots_content")
+    response = recommend(http, seeded, {"current_item_id": "SKU-NIKE-001", "session_id": "sess_boots_content"})
+    body = response.json()
+    items = [i["item_id"] for i in body["items"]]
+    assert body["strategy_used"] == "content_session"
+    assert DR_MARTENS in items and TIMBERLAND not in items and "SKU-NIKE-001" not in items
+    assert response.headers["X-Likyly-Cache"] == "BYPASS"
+
+    assert recommend(http, seeded, {"current_item_id": "SKU-NIKE-001", "session_id": "sess_unseen"}).json()["strategy_used"] == "content"
+    signed_in = {"current_item_id": "SKU-NIKE-001", "session_id": "sess_boots_content", "user_id": "u-1"}
+    assert recommend(http, seeded, signed_in).json()["strategy_used"] == "content"
+
+    db.set_client_plan(seeded.client_id, db.PLAN_FREE)
+    assert recommend(http, seeded, {"current_item_id": "SKU-NIKE-001", "session_id": "sess_boots_content"}).json()["strategy_used"] == "content"
