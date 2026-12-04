@@ -116,6 +116,7 @@ def test_the_workspace_gets_a_catalog_placements_and_history(http, monkeypatch):
     demo_showroom.seed_shopify(client_id)
     demo_showroom.seed_shopify(client_id)
     assert [p["slug"] for p in db.list_placements(client_id)] == demo_showroom._DISPLAY_ORDER
+    assert demo_showroom._DISPLAY_ORDER[0] == "shopify-for-you", "the home page's Recommended for you comes first"
     similar = db.get_placement(client_id, "shopify-product-similar")
     assert similar["business_rules"]["exclude_current_item"] is True and similar["product_type"] == demo_showroom.CATALOG
     assert db.get_client_self_by_id(client_id)["shopify_shop"] == demo_showroom.SHOPIFY_SHOP

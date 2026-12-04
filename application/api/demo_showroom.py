@@ -509,8 +509,9 @@ def seed_catalog(client_id: int) -> None:
     db.save_catalog(client_id, CATALOG, CATALOG_LABEL)
 
 
-# The order the console lists the blocks in (newest first), as the app's Blocks page does.
-_DISPLAY_ORDER = list(APP_BLOCKS)
+# The order the console lists the blocks in (newest first): the home page's "Recommended for you"
+# first - the block a prospect understands at once - then the app's order.
+_DISPLAY_ORDER = ["shopify-for-you"] + [slug for slug in APP_BLOCKS if slug != "shopify-for-you"]
 
 
 def seed_placements(client_id: int) -> None:
