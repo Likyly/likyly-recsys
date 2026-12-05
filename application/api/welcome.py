@@ -16,50 +16,46 @@ from upgrade_requests import deliver, smtp_settings
 TEMPLATES = Path(__file__).resolve().parent / "email_templates"
 SITE_URL = "https://www.likyly.com"
 SUBJECTS = {"fr": "Bienvenue sur Likyly", "en": "Welcome to Likyly"}
+VIDEO_URL = "https://www.youtube.com/watch?v=aFHYUiIOIjE"  # "LIKYLY in one minute"
+# A new account is always on Free when its first workspace is created (no self-service upgrade yet).
 TEXT = {
     "fr": (
-        "Ton compte Likyly est prêt. Likyly ajoute des recommandations personnalisées par l'IA à ton site "
-        "ou ton application.\n\n"
-        "1. INSTALLE LIKYLY AVEC TON ASSISTANT IA (recommandé)\n\n"
+        "Ton compte Likyly est prêt. Des recommandations personnalisées par l'IA sur ton site, "
+        "installées en 5 minutes.\n\n"
+        "TON PLAN : Free\n"
+        "Tout ton catalogue, jusqu'à 50 commandes par mois. Au-delà, rien n'est coupé. "
+        "Le plan Pro : {site}/account/upgrade\n\n"
+        "INSTALLATION EN 5 MINUTES\n\n"
         "Dans le dossier de ton projet :\n\n    npx @likyly/wizard\n\n"
-        "Il détecte ton framework et installe le bon SDK, te connecte à ton compte (tes clés reviennent "
-        "seules dans le terminal) et branche ton assistant IA (Claude Code, Cursor, VS Code) sur le serveur "
-        "MCP Likyly, qui importe ton catalogue, crée ton premier emplacement et écrit le code avec toi.\n"
+        "Il installe le bon SDK, te connecte (tes clés arrivent seules dans le terminal), et ton "
+        "assistant IA (Claude Code, Cursor, VS Code) importe ton catalogue et ajoute ton premier bloc.\n"
         "Guide : {site}/docs/installation\n\n"
-        "2. OU INSTALLE UN SDK TOI-MÊME\n\n"
-        "    npm install @likyly/sdk\n    composer require likyly/sdk\n    pip install likyly\n\n"
-        "TypeScript, PHP, Python, Java, .NET, Go, Ruby, Rust, Android, Swift et l'API REST : {site}/sdks\n\n"
-        "CE QUE FAIT LIKYLY\n\n"
-        "- Contenu : similarité et embeddings sémantiques, dès le premier jour, sans historique.\n"
-        "- Session : les contenus vus dans la visite orientent la sélection, sans compte ni cookie tiers.\n"
-        "- Collaboratif : un modèle entraîné sur tes interactions révèle des affinités.\n"
-        "- Hybride : contenu et comportement mélangés ; en mode Automatique, la méthode s'adapte à chaque affichage.\n"
-        "- Emplacements et règles métier pilotés depuis la console ou en langage naturel avec ton assistant IA.\n"
-        "- Mesure : recommandations servies, impressions, clics, revenu attribué, santé de l'intégration, sur tous les plans.\n\n"
-        "Démo : {site}/demo\n\n"
-        "Une question ? Réponds à cet email, écris à support@likyly.com ou passe sur le Discord : https://discord.gg/xKt6U69UU"
+        "GUIDES PAS À PAS\n\n"
+        "- Shopify, l'app sans code : {site}/blog/installer-likyly-shopify-app\n"
+        "- WordPress et WooCommerce, le plugin sans code : {site}/docs/wordpress\n"
+        "- Magento : {site}/blog/recommandations-magento-pas-a-pas\n"
+        "- SDK et API REST : {site}/docs#sdk\n\n"
+        "Likyly en 1 minute (vidéo, en anglais) : {video}\n\n"
+        "Une question pendant l'installation ? Réponds à cet email ou écris à support@likyly.com."
     ),
     "en": (
-        "Your Likyly account is ready. Likyly adds AI-powered personalized recommendations to your site "
-        "or app.\n\n"
-        "1. INSTALL LIKYLY WITH YOUR AI ASSISTANT (recommended)\n\n"
+        "Your Likyly account is ready. AI-powered personalized recommendations on your site, "
+        "installed in 5 minutes.\n\n"
+        "YOUR PLAN: Free\n"
+        "Your whole catalog, up to 50 orders a month. Past that, nothing is cut. "
+        "The Pro plan: {site}/en/account/upgrade\n\n"
+        "INSTALL IN 5 MINUTES\n\n"
         "In your project's folder:\n\n    npx @likyly/wizard\n\n"
-        "It detects your framework and installs the right SDK, signs you in (your keys come back to the "
-        "terminal on their own) and plugs your AI assistant (Claude Code, Cursor, VS Code) into the Likyly "
-        "MCP server, which imports your catalog, creates your first placement and writes the code with you.\n"
-        "Guide: {site}/docs/installation\n\n"
-        "2. OR INSTALL AN SDK YOURSELF\n\n"
-        "    npm install @likyly/sdk\n    composer require likyly/sdk\n    pip install likyly\n\n"
-        "TypeScript, PHP, Python, Java, .NET, Go, Ruby, Rust, Android, Swift and the REST API: {site}/sdks\n\n"
-        "WHAT LIKYLY DOES\n\n"
-        "- Content: similarity and semantic embeddings, from day one, with no history.\n"
-        "- Session: items viewed during the visit steer the selection, no account or third-party cookie.\n"
-        "- Collaborative: a model trained on your interactions reveals affinities.\n"
-        "- Hybrid: content and behavior blended; in Automatic mode, the method adapts on every display.\n"
-        "- Placements and business rules driven from the console or in plain language with your AI assistant.\n"
-        "- Measurement: recommendations served, impressions, clicks, attributed revenue, integration health, on every plan.\n\n"
-        "Demo: {site}/demo\n\n"
-        "A question? Reply to this email, write to support@likyly.com or join the Discord: https://discord.gg/xKt6U69UU"
+        "It installs the right SDK, signs you in (your keys come back to the terminal on their own), "
+        "and your AI assistant (Claude Code, Cursor, VS Code) imports your catalog and adds your first block.\n"
+        "Guide: {site}/en/docs/installation\n\n"
+        "STEP-BY-STEP GUIDES\n\n"
+        "- Shopify, the app without code: {site}/en/blog/install-likyly-shopify-app\n"
+        "- WordPress and WooCommerce, the plugin without code: {site}/en/docs/wordpress\n"
+        "- Magento: {site}/en/blog/magento-recommendations-step-by-step\n"
+        "- SDKs and REST API: {site}/en/docs#sdk\n\n"
+        "Likyly in 1 minute (video): {video}\n\n"
+        "A question during the install? Reply to this email or write to support@likyly.com."
     ),
 }
 
@@ -78,7 +74,7 @@ def build_welcome(email: str, locale: Optional[str], sender: str) -> EmailMessag
     message["From"] = formataddr(("Likyly", sender))
     message["To"] = email
     message["Reply-To"] = "support@likyly.com"
-    message.set_content(TEXT[lang].format(site=SITE_URL))
+    message.set_content(TEXT[lang].format(site=SITE_URL, video=VIDEO_URL))
     message.add_alternative(html, subtype="html")
     return message
 

@@ -38,13 +38,22 @@ def test_first_workspace_sends_one_welcome_in_french(http, monkeypatch, sent):
     assert "npx @likyly/wizard" in html
     assert "https://www.likyly.com/docs/installation" in html
     assert "{{" not in html  # every placeholder filled
-    assert "npx @likyly/wizard" in message.get_body(("plain",)).get_content()
+    assert "Ton plan" in html and "Free" in html  # the plan, right after the greeting
+    assert "https://www.youtube.com/watch?v=aFHYUiIOIjE" in html  # the video card
+    assert "data science" not in html
+    plain = message.get_body(("plain",)).get_content()
+    assert "npx @likyly/wizard" in plain
+    assert "TON PLAN : Free" in plain
+    assert "https://www.youtube.com/watch?v=aFHYUiIOIjE" in plain
 
 
 def test_welcome_follows_the_account_language(http, monkeypatch, sent):
     headers = _sign_in(monkeypatch, USER_ID + "-en", "en@example.com", locale="en")
     http.post("/clients/me", headers=headers)
     assert sent[0]["Subject"] == "Welcome to Likyly"
+    html = sent[0].get_body(("html",)).get_content()
+    assert "https://www.likyly.com/en/docs/installation" in html
+    assert "Your plan" in html
 
 
 def test_sign_up_works_without_smtp(http, monkeypatch):
