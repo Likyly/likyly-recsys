@@ -611,6 +611,9 @@ class OAuthWorkspaceGrantModel(Base):
     client_id = Column(Integer, ForeignKey("clients.id"), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"))
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"))
+    # Migration 0016: "read" or "write", chosen at consent; when the account removed the assistant.
+    access = Column(String(8), nullable=False, default="write", server_default="write")
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (Index("ix_oauth_workspace_grants_client", "client_id"),)
 
@@ -2655,16 +2658,38 @@ def get_client_and_scopes_by_developer_key(raw_key: str) -> Optional[tuple[int, 
 # OAuth workspace grants - see OAuthWorkspaceGrantModel above.
 # ---------------------------------------------------------------------------
 
-def set_oauth_workspace_grant(supabase_user_id: str, oauth_client_id: str, client_id: int) -> None:
-    """The workspace this account's OAuth client acts on from now on (the caller has checked
-    the account owns it)."""
+def set_oauth_workspace_grant(supabase_user_id: str, oauth_client_id: str, client_id: int, access: str = "write") -> None:
+    """The workspace this account's OAuth client acts on from now on, and what it may do there
+    (the caller has checked the account owns it). Connecting again lifts an earlier removal."""
     with SessionLocal() as session:
         row = session.get(OAuthWorkspaceGrantModel, {"supabase_user_id": supabase_user_id, "oauth_client_id": oauth_client_id})
         if row is None:
-            session.add(OAuthWorkspaceGrantModel(supabase_user_id=supabase_user_id, oauth_client_id=oauth_client_id, client_id=client_id))
+            session.add(OAuthWorkspaceGrantModel(supabase_user_id=supabase_user_id, oauth_client_id=oauth_client_id, client_id=client_id, access=access))
         else:
             row.client_id = client_id
+            row.access = access
+            row.revoked_at = None
             row.updated_at = utcnow()
+        session.commit()
+
+
+def get_oauth_grant(supabase_user_id: str, oauth_client_id: str) -> Optional[dict[str, Any]]:
+    with SessionLocal() as session:
+        row = session.get(OAuthWorkspaceGrantModel, {"supabase_user_id": supabase_user_id, "oauth_client_id": oauth_client_id})
+        if row is None:
+            return None
+        return {"client_id": row.client_id, "access": row.access, "revoked_at": row.revoked_at}
+
+
+def revoke_oauth_grant(supabase_user_id: str, oauth_client_id: str, fallback_client_id: int) -> None:
+    """The account removed this assistant: its access tokens issued until now are refused."""
+    with SessionLocal() as session:
+        row = session.get(OAuthWorkspaceGrantModel, {"supabase_user_id": supabase_user_id, "oauth_client_id": oauth_client_id})
+        if row is None:
+            row = OAuthWorkspaceGrantModel(supabase_user_id=supabase_user_id, oauth_client_id=oauth_client_id, client_id=fallback_client_id)
+            session.add(row)
+        row.revoked_at = utcnow()
+        row.updated_at = utcnow()
         session.commit()
 
 

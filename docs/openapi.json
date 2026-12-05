@@ -5077,6 +5077,22 @@
         "title": "ModelVersion",
         "type": "object"
       },
+      "OAuthGrantRequest": {
+        "properties": {
+          "access": {
+            "default": "write",
+            "description": "\"read\": the assistant sees catalogs, placements and figures. \"write\": it may also connect catalogs and change placements.",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Access",
+            "type": "string"
+          }
+        },
+        "title": "OAuthGrantRequest",
+        "type": "object"
+      },
       "Placement": {
         "properties": {
           "audience": {
@@ -15256,8 +15272,93 @@
       }
     },
     "/clients/me/oauth-grants/{oauth_client_id}": {
+      "delete": {
+        "description": "Called by the console when the account removes an assistant (after Supabase revokes its\ngrant): the access tokens it already holds - valid an hour - are refused from now on.",
+        "operationId": "revoke_my_oauth_grant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "oauth_client_id",
+            "required": true,
+            "schema": {
+              "title": "Oauth Client Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked `X-API-Key`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The referenced resource does not exist for this account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is malformed - `detail` lists the offending fields."
+          },
+          "429": {
+            "description": "Rate limit exceeded at the API gateway - retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Cut an assistant off at once",
+        "tags": [
+          "selfServiceClient"
+        ]
+      },
       "put": {
-        "description": "Called by likyly.com's consent page, just before the account approves an assistant\n(Claude, ChatGPT) through OAuth: the assistant then acts on the workspace given in\nX-Workspace-Id (the primary one without it). Changing it later: connect the assistant\nagain and pick another workspace.",
+        "description": "Called by likyly.com's consent page, just before the account approves an assistant\n(Claude, ChatGPT) through OAuth: the assistant then acts on the workspace given in\nX-Workspace-Id (the primary one without it), with `access` \"read\" (see) or \"write\" (also\nconnect catalogs, change placements - the default). Changing it later: connect the assistant\nagain.",
         "operationId": "set_my_oauth_workspace",
         "parameters": [
           {
@@ -15304,6 +15405,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OAuthGrantRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -15364,7 +15482,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Choose the workspace an assistant acts on",
+        "summary": "Choose the workspace an assistant acts on, and what it may do",
         "tags": [
           "selfServiceClient"
         ]

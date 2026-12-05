@@ -139,3 +139,56 @@ def test_oauth_token_reads_the_analytics(http, account):
     plan = http.get("/analytics/plan", headers=OAUTH)
     assert plan.status_code == 200, plan.text
     assert plan.json()["key"]["kind"] == "assistant"
+
+
+def test_a_read_only_assistant_sees_but_changes_nothing(http, account):
+    """Chosen on the consent page (the default for an assistant LIKYLY doesn't know)."""
+    assert http.put(f"/clients/me/oauth-grants/{OAUTH_CLIENT}", headers=account["session"], json={"access": "read"}).status_code == 200
+    assert db.get_oauth_grant(account["uid"], OAUTH_CLIENT)["access"] == "read"
+    assert http.get("/placements", headers=OAUTH).status_code == 200
+    assert http.get("/data-sources", headers=OAUTH).status_code == 200
+    assert http.get("/analytics/summary", headers=OAUTH).status_code == 200
+    refused = http.post("/placements", headers=OAUTH, json={
+        "slug": "nope", "name": "nope", "product_type": "shop", "context_type": "product_page", "limit": 4, "strategy": "auto",
+        "signals": {"required": ["current_item_id"], "optional": []},
+    })
+    assert refused.status_code == 403 and "read only" in refused.json()["detail"]
+    assert http.post("/data-sources", headers=OAUTH, json={"name": "x", "type": "csv_url", "product_type": "shop", "config": {"url": "https://example.com/a.csv"}}).status_code == 403
+    # Connected again with "read and change": it may.
+    assert http.put(f"/clients/me/oauth-grants/{OAUTH_CLIENT}", headers=account["session"], json={"access": "write"}).status_code == 200
+    _create_placement(http, OAUTH, "now-allowed")
+
+
+def test_an_unknown_access_level_is_refused(http, account):
+    assert http.put(f"/clients/me/oauth-grants/{OAUTH_CLIENT}", headers=account["session"], json={"access": "admin"}).status_code == 422
+
+
+def test_removing_an_assistant_cuts_its_tokens_at_once(http, account):
+    """Supabase revokes the grant (no new token), but an access token lives an hour: LIKYLY refuses
+    every one issued before the removal."""
+    assert http.get("/placements", headers=OAUTH).status_code == 200
+    assert http.delete(f"/clients/me/oauth-grants/{OAUTH_CLIENT}", headers=account["session"]).status_code == 200
+    refused = http.get("/placements", headers=OAUTH)
+    assert refused.status_code == 401 and "removed" in refused.json()["detail"]
+    assert http.get("/items", params={"data_product_type": "shop"}, headers=OAUTH).status_code == 401
+    # Connecting it again (consent page) opens it again.
+    assert http.put(f"/clients/me/oauth-grants/{OAUTH_CLIENT}", headers=account["session"]).status_code == 200
+    assert http.get("/placements", headers=OAUTH).status_code == 200
+
+
+def test_a_token_issued_after_the_removal_works(http, account, monkeypatch):
+    import time
+    assert http.delete(f"/clients/me/oauth-grants/{OAUTH_CLIENT}", headers=account["session"]).status_code == 200
+    decode = app_module._decode_supabase_jwt
+
+    def later(authorization):
+        payload = decode(authorization)
+        return {**payload, "iat": time.time() + 5} if authorization == "Bearer eyJoauth.payload.sig" else payload
+
+    monkeypatch.setattr(app_module, "_decode_supabase_jwt", later)
+    assert http.get("/placements", headers=OAUTH).status_code == 200
+
+
+def test_only_the_account_removes_its_assistants(http, account):
+    assert http.delete(f"/clients/me/oauth-grants/{OAUTH_CLIENT}", headers={"Authorization": "Bearer eyJoauth.payload.sig"}).status_code == 401
+    assert http.delete("/clients/me/oauth-grants/bad%20id", headers=account["session"]).status_code == 422

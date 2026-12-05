@@ -1016,6 +1016,10 @@ class ImportSummary(BaseModel):
 # distinct from the secret/public keys - see ALLOWED_SCOPES in db.py.
 # ---------------------------------------------------------------------------
 
+class OAuthGrantRequest(BaseModel):
+    access: Literal["read", "write"] = Field(default="write", description="\"read\": the assistant sees catalogs, placements and figures. \"write\": it may also connect catalogs and change placements.")
+
+
 class UserTokenPolicy(BaseModel):
     """Signed user ids (see POST /getRec's user_token): with the public key, a call naming a user
     is answered for that user only with a valid user_token once `enforced` - automatically from

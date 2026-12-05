@@ -25,11 +25,13 @@ from db import get_client_and_scope_by_api_key, get_client_and_scopes_by_develop
 # what an OAuth access token (Claude, ChatGPT through mcp.likyly.com) may do. Never the
 # recommendations/events surface (public_ok_client_id): that stays the public key's.
 OAUTH_SCOPES = frozenset({"sources:read", "sources:write", "placements:read", "placements:write", "analytics:read"})
+# An assistant the account connected "read only" on the consent page.
+OAUTH_READ_SCOPES = frozenset({"sources:read", "placements:read", "analytics:read"})
 
 # Set by app.py at import (it owns the Supabase session checks; importing them here would be
-# circular): turns a Supabase OAuth access token into the workspace it acts on, raising the
-# HTTPException to answer when the token is refused. None: OAuth tokens are not accepted.
-oauth_client_resolver: Optional[Callable[[str], int]] = None
+# circular): turns a Supabase OAuth access token into (the workspace it acts on, its scopes),
+# raising the HTTPException to answer when the token is refused. None: OAuth tokens are not accepted.
+oauth_client_resolver: Optional[Callable[[str], tuple[int, frozenset]]] = None
 
 
 def looks_like_jwt(value: str) -> bool:
@@ -48,9 +50,11 @@ async def resolve_scoped_client_id(scope: str, background_tasks: BackgroundTasks
     if not api_key:
         raise HTTPException(status_code=401, detail="Missing X-API-Key header")
     if oauth_client_resolver is not None and looks_like_jwt(api_key):
-        client_id = oauth_client_resolver(api_key)
+        client_id, granted = oauth_client_resolver(api_key)
         if scope not in OAUTH_SCOPES:
             raise HTTPException(status_code=403, detail=f"This endpoint requires the '{scope}' scope, which an assistant connected through OAuth does not have")
+        if scope not in granted:
+            raise HTTPException(status_code=403, detail="This assistant was connected read only: it can't change anything. To let it make changes, connect it again and choose \"read and change\" on likyly.com")
         background_tasks.add_task(touch_client_usage, client_id)
         return client_id
     result = get_client_and_scope_by_api_key(api_key)
