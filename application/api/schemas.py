@@ -230,6 +230,7 @@ class RecommendationRequest(BaseModel):
     user -> collaborative, nothing -> popular), falling back gracefully when a signal has no
     data behind it."""
     user_id: Optional[ExternalId] = Field(default=None, description="Identified user.", examples=["user_123"])
+    user_token: Optional[str] = Field(default=None, max_length=128, description="With the public key, the signature of `user_id` your server computed: HMAC-SHA256 of user_id, keyed with the SHA-256 (hex) of your secret key - the SDKs' signUserId. Without it, a workspace whose integration signs treats the visitor as anonymous. Never needed with the secret key.", examples=["3f0c...e19a"])
     session_id: Optional[str] = Field(default=None, max_length=255, description="Anonymous visitor / browsing session.", examples=["sess_abc"])
     item_id: Optional[ExternalId] = Field(default=None, description="The item being looked at (e.g. the product page).", examples=["item_456"])
     viewed_item_ids: List[ExternalId] = Field(default_factory=list, max_length=50, description="Recently viewed items, oldest first.")
@@ -427,6 +428,7 @@ class Event(BaseModel):
     the user who logs in)."""
     item_id: Optional[ExternalId] = Field(default=None, description="The item the interaction is about. Required.", examples=["item_456"])
     user_id: Optional[ExternalId] = Field(default=None, description="Identified user. At least one of user_id / session_id is required.", examples=["user_123"])
+    user_token: Optional[str] = Field(default=None, max_length=128, description="With the public key, the signature of `user_id` your server computed: HMAC-SHA256 of user_id, keyed with the SHA-256 (hex) of your secret key - the SDKs' signUserId. Without it, a workspace whose integration signs treats the visitor as anonymous. Never needed with the secret key.", examples=["3f0c...e19a"])
     session_id: Optional[str] = Field(default=None, min_length=1, max_length=255, description="Anonymous visitor / browsing session.", examples=["sess_abc"])
     recommendation_id: Optional[str] = Field(default=None, max_length=128, description="The recommendation_id of the recommendation call that surfaced this item - enables attribution. Left out on an add_to_cart or a purchase, LIKYLY takes the one of this visitor's last click on this item (same session_id or user_id, 30 days) and adds properties.attribution = \"click\".", examples=["rec_01K5Z3W8Q9M2X7T4N6V1B0C8DF"])
     placement: Optional[str] = Field(default=None, max_length=128, description="Free-form label of where this happened.", examples=["homepage"])
@@ -517,6 +519,7 @@ class IdentifyRequest(BaseModel):
     unknown to LIKYLY yet is fine (created the same way any other first-seen id is)."""
     user_id: ExternalId
     session_id: str = Field(min_length=1, max_length=255)
+    user_token: Optional[str] = Field(default=None, max_length=128, description="With the public key, the signature of `user_id` your server computed: HMAC-SHA256 of user_id, keyed with the SHA-256 (hex) of your secret key - the SDKs' signUserId. Without it, a workspace whose integration signs treats the visitor as anonymous. Never needed with the secret key.", examples=["3f0c...e19a"])
 
 
 class IdentifyResult(BaseModel):
@@ -1013,6 +1016,19 @@ class ImportSummary(BaseModel):
 # distinct from the secret/public keys - see ALLOWED_SCOPES in db.py.
 # ---------------------------------------------------------------------------
 
+class UserTokenPolicy(BaseModel):
+    """Signed user ids (see POST /getRec's user_token): with the public key, a call naming a user
+    is answered for that user only with a valid user_token once `enforced` - automatically from
+    the first valid one received (`signed_since`), or right away when `required`."""
+    required: bool = Field(description="Asked for in the console, before any signed call came in.")
+    signed_since: Optional[datetime] = Field(default=None, description="When this workspace's integration first sent a valid user_token.")
+    enforced: bool = Field(description="Unsigned user ids sent with the public key are ignored (the visitor is treated as anonymous).")
+
+
+class UserTokenPolicyUpdate(BaseModel):
+    required: bool
+
+
 class SitePublicKeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200, examples=["shop.example.com"], description="Which site or project uses it - shown in the console.")
 
@@ -1358,6 +1374,7 @@ class PlacementContext(BaseModel):
     category_id: Optional[str] = None
     collection_id: Optional[str] = None
     user_id: Optional[ExternalId] = Field(default=None, description="Identified visitor.")
+    user_token: Optional[str] = Field(default=None, max_length=128, description="With the public key, the signature of `user_id` your server computed: HMAC-SHA256 of user_id, keyed with the SHA-256 (hex) of your secret key - the SDKs' signUserId. Without it, a workspace whose integration signs treats the visitor as anonymous. Never needed with the secret key.", examples=["3f0c...e19a"])
     anonymous_id: Optional[str] = Field(default=None, description="Stable anonymous visitor id - used like session_id when session_id is omitted.")
     session_id: Optional[str] = Field(default=None, max_length=255, description="Anonymous browsing session.")
     cart_item_ids: List[ExternalId] = Field(default_factory=list, max_length=200)

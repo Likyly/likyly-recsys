@@ -93,6 +93,8 @@ def _empty_recommendation_cache():
     # The anonymous recommendation cache is process-wide: each test starts from an empty one.
     import rec_cache
     rec_cache.clear()
+    import user_tokens
+    user_tokens.clear()
 
 
 @pytest.fixture(autouse=True)

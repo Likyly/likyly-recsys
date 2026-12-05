@@ -3642,6 +3642,22 @@
             ],
             "title": "User Id"
           },
+          "user_token": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the public key, the signature of `user_id` your server computed: HMAC-SHA256 of user_id, keyed with the SHA-256 (hex) of your secret key - the SDKs' signUserId. Without it, a workspace whose integration signs treats the visitor as anonymous. Never needed with the secret key.",
+            "examples": [
+              "3f0c...e19a"
+            ],
+            "title": "User Token"
+          },
           "work_id": {
             "anyOf": [
               {
@@ -3890,6 +3906,22 @@
               "user_123"
             ],
             "title": "User Id"
+          },
+          "user_token": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the public key, the signature of `user_id` your server computed: HMAC-SHA256 of user_id, keyed with the SHA-256 (hex) of your secret key - the SDKs' signUserId. Without it, a workspace whose integration signs treats the visitor as anonymous. Never needed with the secret key.",
+            "examples": [
+              "3f0c...e19a"
+            ],
+            "title": "User Token"
           },
           "work_id": {
             "anyOf": [
@@ -4362,6 +4394,22 @@
             ],
             "description": "Your own identifier, as a string. Integers are still accepted for backward compatibility and are converted to their decimal string.",
             "title": "User Id"
+          },
+          "user_token": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the public key, the signature of `user_id` your server computed: HMAC-SHA256 of user_id, keyed with the SHA-256 (hex) of your secret key - the SDKs' signUserId. Without it, a workspace whose integration signs treats the visitor as anonymous. Never needed with the secret key.",
+            "examples": [
+              "3f0c...e19a"
+            ],
+            "title": "User Token"
           }
         },
         "required": [
@@ -5431,6 +5479,22 @@
             ],
             "description": "Identified visitor.",
             "title": "User Id"
+          },
+          "user_token": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the public key, the signature of `user_id` your server computed: HMAC-SHA256 of user_id, keyed with the SHA-256 (hex) of your secret key - the SDKs' signUserId. Without it, a workspace whose integration signs treats the visitor as anonymous. Never needed with the secret key.",
+            "examples": [
+              "3f0c...e19a"
+            ],
+            "title": "User Token"
           }
         },
         "title": "PlacementContext",
@@ -6789,6 +6853,22 @@
               "user_123"
             ],
             "title": "User Id"
+          },
+          "user_token": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the public key, the signature of `user_id` your server computed: HMAC-SHA256 of user_id, keyed with the SHA-256 (hex) of your secret key - the SDKs' signUserId. Without it, a workspace whose integration signs treats the visitor as anonymous. Never needed with the secret key.",
+            "examples": [
+              "3f0c...e19a"
+            ],
+            "title": "User Token"
           },
           "viewed_item_ids": {
             "description": "Recently viewed items, oldest first.",
@@ -8368,6 +8448,53 @@
           "users"
         ],
         "title": "UserImportRequest",
+        "type": "object"
+      },
+      "UserTokenPolicy": {
+        "description": "Signed user ids (see POST /getRec's user_token): with the public key, a call naming a user\nis answered for that user only with a valid user_token once `enforced` - automatically from\nthe first valid one received (`signed_since`), or right away when `required`.",
+        "properties": {
+          "enforced": {
+            "description": "Unsigned user ids sent with the public key are ignored (the visitor is treated as anonymous).",
+            "title": "Enforced",
+            "type": "boolean"
+          },
+          "required": {
+            "description": "Asked for in the console, before any signed call came in.",
+            "title": "Required",
+            "type": "boolean"
+          },
+          "signed_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this workspace's integration first sent a valid user_token.",
+            "title": "Signed Since"
+          }
+        },
+        "required": [
+          "required",
+          "enforced"
+        ],
+        "title": "UserTokenPolicy",
+        "type": "object"
+      },
+      "UserTokenPolicyUpdate": {
+        "properties": {
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required"
+        ],
+        "title": "UserTokenPolicyUpdate",
         "type": "object"
       },
       "UserUpsert": {
@@ -16904,6 +17031,206 @@
         ]
       }
     },
+    "/clients/me/user-tokens": {
+      "get": {
+        "description": "Whether a public-key call naming a user must carry its user_token (user_tokens.py).",
+        "operationId": "get_my_user_token_policy",
+        "parameters": [
+          {
+            "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserTokenPolicy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked `X-API-Key`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The referenced resource does not exist for this account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Rate limit exceeded at the API gateway - retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Signed user ids: where this workspace stands",
+        "tags": [
+          "selfServiceClient"
+        ]
+      },
+      "put": {
+        "description": "`required: true` asks for a user_token from now on, without waiting for a first signed\ncall. `false` only lifts that request: once the integration has signed, it stays enforced.",
+        "operationId": "set_my_user_token_policy",
+        "parameters": [
+          {
+            "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserTokenPolicyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserTokenPolicy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked `X-API-Key`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The referenced resource does not exist for this account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is malformed - `detail` lists the offending fields."
+          },
+          "429": {
+            "description": "Rate limit exceeded at the API gateway - retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Require signed user ids now",
+        "tags": [
+          "selfServiceClient"
+        ]
+      }
+    },
     "/clients/me/workspaces": {
       "get": {
         "description": "Every workspace this account owns, oldest (primary) first - the console's workspace\nswitcher. Not X-Workspace-Id-gated: there's nothing to select for \"list them all\".",
@@ -19151,6 +19478,25 @@
             }
           },
           {
+            "description": "With the public key: the signature of `user_id` (see POST /getRec's user_token).",
+            "in": "query",
+            "name": "user_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With the public key: the signature of `user_id` (see POST /getRec's user_token).",
+              "title": "User Token"
+            }
+          },
+          {
             "description": "Catalog namespace - keeps several catalogs of one account apart. **Optional**: when omitted, the account's only catalog is used, or `default` if it has none yet. An account with several catalogs must say which (`422` otherwise) - unless only one of them still holds items: that one is used.",
             "in": "query",
             "name": "data_product_type",
@@ -19525,6 +19871,25 @@
               "minimum": 0,
               "title": "Alpha",
               "type": "number"
+            }
+          },
+          {
+            "description": "With the public key: the signature of `user_id` (see POST /getRec's user_token).",
+            "in": "query",
+            "name": "user_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With the public key: the signature of `user_id` (see POST /getRec's user_token).",
+              "title": "User Token"
             }
           },
           {
@@ -20068,6 +20433,25 @@
               "minimum": 1,
               "title": "Count",
               "type": "integer"
+            }
+          },
+          {
+            "description": "With the public key: the signature of `user_id` (see POST /getRec's user_token).",
+            "in": "query",
+            "name": "user_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With the public key: the signature of `user_id` (see POST /getRec's user_token).",
+              "title": "User Token"
             }
           },
           {

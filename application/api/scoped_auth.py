@@ -110,3 +110,18 @@ async def public_ok_client_id(background_tasks: BackgroundTasks, api_key: Option
 # Tagged "public_ok" (not a plain scope name) so app.py's custom_openapi() maps it to the
 # existing "public" x-required-key vocabulary instead of inventing a new value for it.
 public_ok_client_id.likyly_required_scope = "public_ok"
+
+
+async def public_ok_caller(background_tasks: BackgroundTasks, api_key: Optional[str] = Security(api_key_header)) -> tuple[int, str]:
+    """public_ok_client_id, with the kind of key used ("secret" | "public") - for a route whose
+    answer depends on it (a user_id needs a user_token with the public key: user_tokens.py)."""
+    if not api_key:
+        raise HTTPException(status_code=401, detail="Missing X-API-Key header")
+    result = get_client_and_scope_by_api_key(api_key)
+    if result is None:
+        raise HTTPException(status_code=401, detail="Invalid or inactive X-API-Key")
+    background_tasks.add_task(touch_client_usage, result[0])
+    return result
+
+
+public_ok_caller.likyly_required_scope = "public_ok"

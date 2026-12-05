@@ -302,6 +302,10 @@ class ClientModel(Base):
     # A demo workspace anyone may sign in to (see demo_showroom.py): the console shows it, every
     # change made by its account is refused (app.py's read_only_workspace_middleware). Migration 0012.
     read_only = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    # Signed user ids (user_tokens.py, migration 0015): when a valid user_token first came in, and
+    # whether the console requires one right away.
+    user_tokens_since = Column(DateTime(timezone=True), nullable=True)
+    require_user_token = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
 
 class ApiUsageDailyModel(Base):
@@ -1019,6 +1023,39 @@ def get_dominant_event_type(client_id: int) -> Optional[dict]:
     if not types:
         return None
     return max(types, key=lambda t: (t["weight"], -t["created_at"].timestamp()))
+
+
+def secret_key_hashes_for_client(client_id: int) -> list[str]:
+    """Every secret key hash of an active workspace: its own, and the ones its platform links
+    (the Shopify app's shop) hold - any of them signs a user_token (user_tokens.py)."""
+    with SessionLocal() as session:
+        client = session.get(ClientModel, client_id)
+        if client is None or not client.is_active:
+            return []
+        hashes = [client.secret_key_hash] if client.secret_key_hash else []
+        hashes += [row[0] for row in session.query(PlatformLinkModel.key_hash).filter(
+            PlatformLinkModel.client_id == client_id, PlatformLinkModel.key_hash.isnot(None)).all()]
+        return hashes
+
+
+def get_user_token_policy(client_id: int) -> dict[str, Any]:
+    with SessionLocal() as session:
+        client = session.get(ClientModel, client_id)
+        if client is None:
+            return {"required": False, "signed_since": None}
+        return {"required": bool(client.require_user_token), "signed_since": client.user_tokens_since}
+
+
+def mark_user_tokens_seen(client_id: int) -> None:
+    with SessionLocal() as session:
+        session.execute(text("UPDATE clients SET user_tokens_since = now() WHERE id = :id AND user_tokens_since IS NULL"), {"id": client_id})
+        session.commit()
+
+
+def set_require_user_token(client_id: int, required: bool) -> None:
+    with SessionLocal() as session:
+        session.execute(text("UPDATE clients SET require_user_token = :r WHERE id = :id"), {"id": client_id, "r": required})
+        session.commit()
 
 
 def get_client_and_scope_by_api_key(raw_key: str) -> Optional[tuple[int, str]]:

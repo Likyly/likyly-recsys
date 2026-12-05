@@ -29,7 +29,8 @@ from schemas import (  # noqa: E402
     PlacementRequirementsOut, PlacementUpdate, RecentIntegrationEventsOut, TrackingRequirementsOut,
 )
 from i18n import request_language  # noqa: E402
-from scoped_auth import public_ok_client_id, require_scope  # noqa: E402
+from scoped_auth import public_ok_caller, require_scope  # noqa: E402
+import user_tokens  # noqa: E402
 
 router = APIRouter(prefix="/placements", tags=["placements"])
 
@@ -205,15 +206,19 @@ def preview_placement(slug: str, payload: PlacementPreviewRequest, client_id: in
     "/{slug}/recommend", response_model=PlacementRecommendResponse, summary="Get recommendations for a placement",
     responses={200: {"description": "Always contains recommendation_id and items (possibly empty)."}, **_errors(401, 404, 422)},
 )
-def recommend(slug: str, payload: PlacementRecommendRequest, background_tasks: BackgroundTasks, response: Response, client_id: int = Depends(public_ok_client_id)):
+def recommend(slug: str, payload: PlacementRecommendRequest, background_tasks: BackgroundTasks, response: Response, caller: tuple[int, str] = Depends(public_ok_caller)):
     """The unified recommendation call for a Placement: send whatever context you have
     (current_item_id, user_id, session_id, ...) and LIKYLY runs the placement's configured
     strategy (or "auto" - the same signal-based selection POST /getRec uses), applies its
     fallback and filters, and returns ranked items. `recommendation_id` attributes the
     impression/click/add_to_cart/purchase events that follow, exactly like /getRec. Safe with
     the restricted public key - this is meant to be called from the site itself."""
+    client_id, scope = caller
+    context = payload.context
+    signed_user = user_tokens.resolve(client_id, scope, context.user_id, context.user_token, "placement")
+    context = context.model_copy(update={"user_id": signed_user, "user_token": None})
     try:
-        placement, result, items, context_dict, cache = service.run_recommend(client_id, slug, payload.context, payload.limit)
+        placement, result, items, context_dict, cache = service.run_recommend(client_id, slug, context, payload.limit)
     except service.NotFoundError as error:
         raise _not_found(error)
     except service.ValidationError as error:

@@ -65,7 +65,7 @@ from schemas import (
     EventType, EventTypeCreate, EventTypeUpdate, ImportSummary, Item, ItemUpsert, ItemImportRequest, ItemDeleteRequest, BatchResult, ErrorResponse,
     UserUpsert, UserImportRequest, CatalogEraseRequest, CatalogErased, ShopifyLink, ShopifyLinkRequest, ShopifyConnectRequest, ShopifyConnectApproved, ShopifyConnectClaim, Event, EventBatch, EventResult, EventBatchResult,
     RecommendationRequest, RecommendationResponse,
-    DeveloperKey, DeveloperKeyCreate, DeveloperKeyCreated, SitePublicKey, SitePublicKeyCreate, SitePublicKeyCreated,
+    DeveloperKey, DeveloperKeyCreate, DeveloperKeyCreated, SitePublicKey, SitePublicKeyCreate, SitePublicKeyCreated, UserTokenPolicy, UserTokenPolicyUpdate,
     IdentifyRequest, IdentifyResult,
     DataSource, PlanLimits, Placement, PlacementUpdate, PlacementHealthOut, TrackingRequirementsOut,
     AnalyticsSummaryOut, AnalyticsDetailOut, PurchaseTrackingOut,
@@ -109,6 +109,7 @@ from db import (
     ALLOWED_SCOPES, create_developer_key, list_developer_keys, revoke_developer_key,
     set_oauth_workspace_grant, get_oauth_workspace_grant,
     create_site_public_key, list_site_public_keys, revoke_site_public_key, TooManyPublicKeysError,
+    get_user_token_policy, set_require_user_token,
     link_session_to_user,
     recommendation_performance_summary, recommendation_trend,
     recommendation_performance_by_strategy, recommendation_performance_by_placement_with_revenue,
@@ -140,6 +141,7 @@ from site_audits import client_ip, router as site_audits_router
 from analytics import router as analytics_router, resolve_analytics_window as _resolve_analytics_window, usage_summary as _usage_summary
 from scoped_auth import require_scope
 import scoped_auth
+import user_tokens
 import placement_service
 import retention
 import demo_showroom
@@ -1444,6 +1446,27 @@ async def create_my_site_public_key(payload: SitePublicKeyCreate, supabase_user_
     return {**row, "public_key": raw_key}
 
 
+def _user_token_policy(client_id: int) -> dict:
+    policy = get_user_token_policy(client_id)
+    return {**policy, "enforced": bool(policy["required"] or policy["signed_since"])}
+
+
+@app.get("/clients/me/user-tokens", tags=["selfServiceClient"], response_model=UserTokenPolicy, summary="Signed user ids: where this workspace stands", responses=_errors(401, 404))
+async def get_my_user_token_policy(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """Whether a public-key call naming a user must carry its user_token (user_tokens.py)."""
+    return _user_token_policy(await _resolve_my_client_id(supabase_user_id, x_workspace_id))
+
+
+@app.put("/clients/me/user-tokens", tags=["selfServiceClient"], response_model=UserTokenPolicy, summary="Require signed user ids now", responses=_errors(401, 404, 422))
+async def set_my_user_token_policy(payload: UserTokenPolicyUpdate, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """`required: true` asks for a user_token from now on, without waiting for a first signed
+    call. `false` only lifts that request: once the integration has signed, it stays enforced."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    set_require_user_token(client_id, payload.required)
+    user_tokens.clear()
+    return _user_token_policy(client_id)
+
+
 @app.get("/clients/me/public-keys", tags=["selfServiceClient"], response_model=List[SitePublicKey], summary="List my site public keys", responses=_errors(401, 404))
 async def list_my_site_public_keys(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
     """Active keys first, then revoked ones, each with its value: a public key is public (it
@@ -2314,10 +2337,23 @@ def shopify_link_delete(client_id: int = Depends(get_current_client_id)):
 # Events
 # ---------------------------------------------------------------------------
 
+def _signed_event(caller: Caller, event: Event) -> Event:
+    """A public-key event naming a user it can't prove keeps its session only (user_tokens.py)."""
+    if not event.user_id:
+        return event
+    if user_tokens.resolve(caller.client_id, caller.scope, event.user_id, event.user_token, "events") is not None:
+        return event
+    if not event.session_id:
+        raise HTTPException(status_code=403, detail=USER_TOKEN_REQUIRED + " - or send the event with a session_id only")
+    return event.model_copy(update={"user_id": None})
+
+
 def _record(caller: Caller, request: Request, product_type: str, events: list):
     """record_events for an API-key route: the public key's events are "browser" ones, within the
     bounds ingestion sets for them (see _check_browser_events), the secret key's are "server"."""
     browser = caller.scope != "secret"
+    if browser:
+        events = [(event_type, _signed_event(caller, event)) for event_type, event in events]
     try:
         return record_events(
             caller.client_id, product_type, events,
@@ -2376,7 +2412,7 @@ def events_view(
     "/events/identify", tags=["events"], response_model=IdentifyResult, summary="Link an anonymous session to a user",
     responses=_errors(401, 422),
 )
-def events_identify(payload: IdentifyRequest, data_product_type: Catalog, client_id: int = Depends(get_current_client_id_public_ok)):
+def events_identify(payload: IdentifyRequest, data_product_type: Catalog, caller: Caller = Depends(get_caller_public_ok)):
     """Call this right after login/signup, once you know `user_id`, for the `session_id` the
     visitor was anonymous under: every past interaction of that session not already
     attributed to a user is reassigned to `user_id`, so it counts as that user's history from
@@ -2386,6 +2422,8 @@ def events_identify(payload: IdentifyRequest, data_product_type: Catalog, client
     the catch-all `/events/{event_type}` - a literal path segment (like `/events/batch`)
     must be registered ahead of it or it would swallow this route instead. Accepts the public
     key - the same trust level as tracking the events themselves."""
+    client_id = caller.client_id
+    _require_signed_user(caller, payload.user_id, payload.user_token, "identify")
     internal_user = resolve_internal_ids(client_id, data_product_type, KIND_USER, [payload.user_id], create=True)[payload.user_id]
     linked = link_session_to_user(client_id, data_product_type, payload.session_id, internal_user)
     log_event("events_identify", client_id=client_id, product_type=data_product_type, linked_interactions=linked)
@@ -2747,15 +2785,15 @@ def recommendations_get(
     is also in the `X-Recommendation-Id` header. Accepts the public key; `debug` needs the secret key."""
     if payload.debug and caller.scope != "secret":
         raise HTTPException(status_code=403, detail="debug requires the secret API key")
-
+    user_id = user_tokens.resolve(caller.client_id, caller.scope, payload.user_id, payload.user_token, "getRec")
     result = recommend_auto(
-        caller.client_id, data_product_type, user_id=payload.user_id, session_id=payload.session_id,
+        caller.client_id, data_product_type, user_id=user_id, session_id=payload.session_id,
         item_id=payload.item_id, viewed_item_ids=payload.viewed_item_ids, count=payload.count,
     )
     items = present_records(caller.client_id, data_product_type, result.records, legacy=False, include_similar_users=payload.debug)
     recommendation_id = _finalize_recommendation(
         client_id=caller.client_id, product_type=data_product_type, strategy=result.strategy, origin="auto",
-        presented=items, background_tasks=background_tasks, response=response, user_id=payload.user_id,
+        presented=items, background_tasks=background_tasks, response=response, user_id=user_id,
         session_id=payload.session_id, item_id=payload.item_id, placement=payload.placement,
         attempted=result.attempted,
     )
@@ -2813,6 +2851,18 @@ def _explicit_reply(
     return {"recommendation_id": recommendation_id, "strategy": strategy, "placement": trace.placement, "items": presented}
 
 
+USER_TOKEN_REQUIRED = (
+    "This workspace signs its user ids: with the public key, send the user_token your server computed "
+    "for this user_id (HMAC-SHA256 keyed with the SHA-256 of your secret key - the SDKs' signUserId)"
+)
+
+
+def _require_signed_user(caller: Caller, user_id: str, token: Optional[str], where: str) -> None:
+    """For a route that only exists for one named user: refused rather than answered anonymously."""
+    if user_tokens.resolve(caller.client_id, caller.scope, user_id, token, where) is None:
+        raise HTTPException(status_code=403, detail=USER_TOKEN_REQUIRED)
+
+
 def _known_item_or_404(client_id: int, product_type: str, item_id: str) -> int:
     internal = resolve_internal_ids(client_id, product_type, KIND_ITEM, [item_id]).get(item_id)
     if internal is None or not product_exists(client_id, product_type, internal):
@@ -2861,6 +2911,7 @@ async def get_rec_content(
 async def get_rec_collaborative(
     data_product_type: Catalog, user_id: str, count: RecCount, background_tasks: BackgroundTasks,
     response: Response, trace: RecTraceParams = Depends(), caller: Caller = Depends(get_caller_public_ok),
+    user_token: Optional[str] = Query(None, max_length=128, description="With the public key: the signature of `user_id` (see POST /getRec's user_token)."),
 ):
     """User-based collaborative filtering (implicit ALS): items appreciated by users with
     similar histories, excluding what this user already bought. Needs a trained model
@@ -2868,6 +2919,7 @@ async def get_rec_collaborative(
     explanation includes `similar_users` (other users' names); with the public key, or with
     `response_format=object`, it never does."""
     client_id = caller.client_id
+    _require_signed_user(caller, user_id, user_token, "collaborative")
     internal_user = resolve_internal_ids(client_id, data_product_type, KIND_USER, [user_id]).get(user_id)
     if internal_user is None:
         raise HTTPException(status_code=404, detail=f"Unknown user_id '{user_id}'")
@@ -2892,15 +2944,18 @@ async def get_rec_hybrid(
     data_product_type: Catalog, user_id: str, product_id: str, count: RecCount,
     background_tasks: BackgroundTasks, response: Response, trace: RecTraceParams = Depends(),
     alpha: float = Query(0.5, ge=0, le=1, description="Weight of the collaborative signal against content similarity (0 = pure content, 1 = pure collaborative). An expert knob: `POST /getRec` picks a sensible blend for you."),
-    client_id: int = Depends(get_current_client_id_public_ok),
+    caller: Caller = Depends(get_caller_public_ok),
+    user_token: Optional[str] = Query(None, max_length=128, description="With the public key: the signature of `user_id` (see POST /getRec's user_token)."),
 ):
     """Blends content similarity to `product_id` with the user's collaborative signal:
     `score = alpha * collaborative + (1 - alpha) * content`. Degrades to pure content ranking
     when no model is trained or the user is unknown."""
+    client_id = caller.client_id
     work_id = _known_item_or_404(client_id, data_product_type, product_id)
-    internal_user = resolve_internal_ids(client_id, data_product_type, KIND_USER, [user_id]).get(user_id)
+    signed_user = user_tokens.resolve(client_id, caller.scope, user_id, user_token, "hybrid")
+    internal_user = resolve_internal_ids(client_id, data_product_type, KIND_USER, [signed_user]).get(signed_user) if signed_user else None
     records = rec_hybrid(client_id, data_product_type, internal_user, work_id, count, alpha=alpha)
-    return _explicit_reply(records, "hybrid", trace, client_id=client_id, product_type=data_product_type, background_tasks=background_tasks, response=response, user_id=user_id, item_id=product_id)
+    return _explicit_reply(records, "hybrid", trace, client_id=client_id, product_type=data_product_type, background_tasks=background_tasks, response=response, user_id=signed_user, item_id=product_id)
 
 
 @app.get(
@@ -2940,12 +2995,15 @@ async def get_rec_session(
 )
 async def get_rec_session_for_user(
     data_product_type: Catalog, user_id: str, count: RecCount, background_tasks: BackgroundTasks,
-    response: Response, trace: RecTraceParams = Depends(), client_id: int = Depends(get_current_client_id_public_ok),
+    response: Response, trace: RecTraceParams = Depends(), caller: Caller = Depends(get_caller_public_ok),
+    user_token: Optional[str] = Query(None, max_length=128, description="With the public key: the signature of `user_id` (see POST /getRec's user_token)."),
 ):
     """Same recency-weighted recs as `/getRec/session`, but the recently-viewed list comes
     from the views tracked for this user (persisted history) instead of a client-supplied
     list - so "for you" recommendations survive across devices and sessions. Empty when the
     user has no tracked views."""
+    client_id = caller.client_id
+    _require_signed_user(caller, user_id, user_token, "sessionForUser")
     internal_user = resolve_internal_ids(client_id, data_product_type, KIND_USER, [user_id]).get(user_id)
     viewed = get_recent_viewed_work_ids(client_id, data_product_type, internal_user, limit=10) if internal_user is not None else []
     records = rec_session(client_id, data_product_type, viewed, count) if viewed else []
