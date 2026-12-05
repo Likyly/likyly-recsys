@@ -103,7 +103,7 @@ from db import (
     get_client_event_types, upsert_client_event_type, delete_client_event_type, list_catalogs_for_client,
     EVENT_TIER_WEIGHTS, MANUAL, AUTO, VALID_PLANS, PLAN_FREE, PLAN_PRO, get_plan_limits, plan_limit_message, utcnow,
     plan_display_name, UPGRADE_URL,
-    KIND_ITEM, KIND_USER, resolve_internal_ids, resolve_external_ids, product_exists,
+    KIND_ITEM, KIND_USER, resolve_internal_ids, product_exists,
     get_recent_viewed_work_ids,
     store_recommendation,
     ALLOWED_SCOPES, create_developer_key, list_developer_keys, revoke_developer_key,
