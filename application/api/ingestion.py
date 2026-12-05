@@ -11,6 +11,7 @@ db.resolve_internal_ids.
 import json
 import os
 import sys
+import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -21,7 +22,7 @@ if _utils_dir not in sys.path:
 
 
 from db import (  # noqa: E402
-    ADD_TO_CART, DEFAULT_EVENT_TIER, DEFAULT_ITEM_SORT, EVENT_TYPE_ALIASES, PURCHASE, last_clicks_for, utcnow, KIND_ITEM, KIND_USER, count_products_for_client,
+    ADD_TO_CART, DEFAULT_EVENT_TIER, DEFAULT_EVENT_TYPES, DEFAULT_ITEM_SORT, EVENT_TYPE_ALIASES, PURCHASE, last_clicks_for, list_catalogs_for_client, utcnow, KIND_ITEM, KIND_USER, count_products_for_client,
     delete_product_profile, delete_user_data, fetch_products, fetch_user_rows,
     get_client_event_type_weights, get_client_plan, get_plan_limits, insert_interactions,
     list_catalog_names, plan_limit_message, product_guard_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
@@ -369,6 +370,77 @@ def delete_user(client_id: int, product_type: str, user_id: str) -> bool:
 # Events
 # ---------------------------------------------------------------------------
 
+# --- What the public key may write ------------------------------------------------------------
+# The public key is in every page of a site: anyone can read it and send events with it. It keeps
+# doing what a site needs (views, clicks, add to cart, purchases), within bounds: no event type and
+# no catalog it would be the first to create, small batches, and a ceiling on the purchases it can
+# declare - per visitor and per workspace, per hour. Events sent with the secret key (the store's
+# server) are never limited here.
+
+BROWSER = "browser"
+SERVER = "server"
+BROWSER_BATCH_LIMIT = 100
+BROWSER_PURCHASES_PER_VISITOR_HOUR = 50
+BROWSER_PURCHASES_PER_WORKSPACE_HOUR = 2000
+
+
+class BrowserEventError(Exception):
+    """An event the public key may not send (422)."""
+
+
+class BrowserRateLimitError(Exception):
+    """The public key's purchase ceiling for this hour is reached (429)."""
+
+
+class _HourlyCounter:
+    """Counts over the last hour, in memory (one API process; a restart forgives the hour)."""
+
+    def __init__(self):
+        self.hits: dict[Any, list[float]] = {}
+
+    def add(self, key: Any, n: int, limit: int) -> bool:
+        now = time.monotonic()
+        recent = [t for t in self.hits.get(key, []) if now - t < 3600]
+        if len(recent) + n > limit:
+            self.hits[key] = recent
+            return False
+        recent.extend([now] * n)
+        self.hits[key] = recent
+        if len(self.hits) > 50_000:
+            self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < 3600}
+        return True
+
+    def reset(self) -> None:
+        self.hits.clear()
+
+
+browser_purchases_by_visitor = _HourlyCounter()
+browser_purchases_by_workspace = _HourlyCounter()
+_OFFICIAL_EVENT_TYPES = {event_type for event_type, _, _ in DEFAULT_EVENT_TYPES}
+
+
+def _check_browser_events(client_id: int, product_type: str, event_types: set[str], purchases: int, count: int, visitor: Optional[str]) -> None:
+    if count > BROWSER_BATCH_LIMIT:
+        raise BrowserEventError(f"At most {BROWSER_BATCH_LIMIT} events per request with the public key - send bigger batches from your server, with the secret key")
+    unknown = sorted(event_types - _OFFICIAL_EVENT_TYPES - set(get_client_event_type_weights(client_id)))
+    if unknown:
+        raise BrowserEventError(
+            f"Unknown event type {', '.join(repr(t) for t in unknown)}: the public key only sends the event types this "
+            "workspace already has - add it in the console (Events) or send it once with the secret key"
+        )
+    catalogs = set(list_catalogs_for_client(client_id)) | set(list_catalog_names(client_id))
+    if catalogs and product_type not in catalogs:
+        raise BrowserEventError(f"Unknown catalog '{product_type}': the public key only writes into this workspace's existing catalogs")
+    if purchases:
+        if visitor and not browser_purchases_by_visitor.add((client_id, visitor), purchases, BROWSER_PURCHASES_PER_VISITOR_HOUR):
+            raise BrowserRateLimitError("Too many purchases sent from this browser in the last hour - send purchases from your server, with the secret key")
+        if not browser_purchases_by_workspace.add(client_id, purchases, BROWSER_PURCHASES_PER_WORKSPACE_HOUR):
+            raise BrowserRateLimitError(
+                f"More than {BROWSER_PURCHASES_PER_WORKSPACE_HOUR} purchases sent with the public key in the last hour - "
+                "send purchases from your server, with the secret key (never limited)"
+            )
+
+
 @dataclass
 class EventOutcome:
     accepted: int
@@ -413,7 +485,7 @@ def _attribute_to_last_click(client_id: int, product_type: str, rows: list[dict[
         row["properties"] = {**(row["properties"] or {}), "attribution": "click"}
 
 
-def record_events(client_id: int, product_type: str, events: list[tuple[str, Event]]) -> EventOutcome:
+def record_events(client_id: int, product_type: str, events: list[tuple[str, Event]], via: str = SERVER, visitor: Optional[str] = None) -> EventOutcome:
     """The one path every event takes - purchase/view routes, the generic route, the batch
     route, the CSV import. Resolves public ids to internal ones (creating the mapping for an
     id seen for the first time), then writes all rows in one statement; a row whose event_id
@@ -426,6 +498,11 @@ def record_events(client_id: int, product_type: str, events: list[tuple[str, Eve
     # enters the system - so every caller (raw API, MCP, the SDK) lands on the same tuned
     # training weight regardless of which name it used; see db.EVENT_TYPE_ALIASES.
     events = [(EVENT_TYPE_ALIASES.get(event_type, event_type), event) for event_type, event in events]
+    if via == BROWSER:
+        _check_browser_events(
+            client_id, product_type, {event_type for event_type, _ in events},
+            sum(1 for event_type, _ in events if event_type == PURCHASE), len(events), visitor,
+        )
 
     weights = ensure_event_types(client_id, {event_type for event_type, _ in events})
     items = resolve_internal_ids(client_id, product_type, KIND_ITEM, [e.item_id for _, e in events if e.item_id], create=True)
@@ -442,7 +519,7 @@ def record_events(client_id: int, product_type: str, events: list[tuple[str, Eve
             "session_id": event.session_id, "quantity": event.quantity,
             "occurred_at": event.occurred_at, "event_id": event.event_id,
             "recommendation_id": event.recommendation_id, "placement": event.placement,
-            "properties": event.properties or None,
+            "properties": event.properties or None, "via": via,
         }
         for event_type, event in events
     ]

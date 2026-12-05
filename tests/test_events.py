@@ -82,7 +82,8 @@ class TestGenericEvents:
 
     def test_unknown_event_type_is_auto_registered(self, http, seeded):
         assert "reservation" not in {e["event_type"] for e in db.get_client_event_types(seeded.client_id)}
-        assert track(http, seeded, "reservation", {"user_id": "u", "item_id": "SKU-NIKE-001"}).status_code == 200
+        # First use with the secret key: the public key never creates a type (test_public_key_events.py).
+        assert track(http, seeded, "reservation", {"user_id": "u", "item_id": "SKU-NIKE-001"}, key="secret").status_code == 200
         registered = {e["event_type"]: e for e in db.get_client_event_types(seeded.client_id)}
         assert registered["reservation"]["tier"] == db.DEFAULT_EVENT_TIER
 

@@ -95,6 +95,14 @@ def _empty_recommendation_cache():
     rec_cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_public_key_counters():
+    # The public key's purchase ceilings count per process: each test starts from zero.
+    import ingestion
+    ingestion.browser_purchases_by_visitor.reset()
+    ingestion.browser_purchases_by_workspace.reset()
+
+
 @dataclass
 class Tenant:
     client_id: int

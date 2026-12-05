@@ -11,6 +11,12 @@ import app as app_module
 import db
 
 
+def _money(revenue: dict) -> dict:
+    """purchases and revenue (the confirmed share is tested in test_public_key_events.py)."""
+    return {k: revenue[k] for k in ("purchases", "revenue")}
+
+
+
 @pytest.fixture
 def workspace(monkeypatch, http):
     uid = f"supabase-user-analytics-{uuid.uuid4().hex[:8]}"
@@ -124,7 +130,7 @@ def test_detail_with_revenue_is_free(http, workspace):
     response = http.get("/clients/me/analytics/detail", headers=workspace["auth"])
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["revenue"] == {"purchases": 1, "revenue": 29.9}
+    assert _money(body["revenue"]) == {"purchases": 1, "revenue": 29.9}
     assert body["admin_view"] is False
 
 
@@ -147,7 +153,7 @@ def test_detail_reports_timeseries_by_placement_and_revenue_on_pro(http, workspa
         {"placement": "pdp-related", "recommendations_served": 1, "impressions": 1, "clicks": 1, "ctr": 1.0, "purchases": 1, "revenue": 29.9}
     ]
 
-    assert body["revenue"] == {"purchases": 1, "revenue": 29.9}
+    assert _money(body["revenue"]) == {"purchases": 1, "revenue": 29.9}
     assert body["totals"] == {"recommendations_served": 1, "impressions": 1, "clicks": 1, "ctr": 1.0, "purchases": 1, "revenue": 29.9}
     assert body["placement"] is None
 
@@ -211,7 +217,7 @@ def test_detail_placement_filter_narrows_totals_and_trend_not_the_breakdown(http
     body = http.get("/clients/me/analytics/detail", params={"placement": "cart-cross-sell"}, headers=workspace["auth"]).json()
     assert body["placement"] == "cart-cross-sell"
     assert (body["totals"]["recommendations_served"], body["totals"]["clicks"], body["totals"]["purchases"]) == (1, 1, 1)
-    assert body["revenue"] == {"purchases": 1, "revenue": 29.9}
+    assert _money(body["revenue"]) == {"purchases": 1, "revenue": 29.9}
     assert sum(p["clicks"] for p in body["timeseries"]) == 1
     assert {row["placement"] for row in body["by_placement"]} == {"pdp-related", "cart-cross-sell"}
 
@@ -227,7 +233,7 @@ def test_unattributed_purchases_are_excluded_from_revenue(http, workspace):
     assert r.status_code == 200, r.text
 
     response = http.get("/clients/me/analytics/detail", headers=workspace["auth"])
-    assert response.json()["revenue"] == {"purchases": 0, "revenue": 0.0}
+    assert _money(response.json()["revenue"]) == {"purchases": 0, "revenue": 0.0}
 
 
 def test_requires_a_session(http):
@@ -248,7 +254,7 @@ def test_an_admin_sees_the_real_pro_detail_of_a_free_workspace(http, workspace, 
     assert detail.status_code == 200, detail.text
     body = detail.json()
     assert body["admin_view"] is True
-    assert body["revenue"] == {"purchases": 1, "revenue": 29.9}
+    assert _money(body["revenue"]) == {"purchases": 1, "revenue": 29.9}
 
     today = date.today()
     summary = http.get("/clients/me/analytics/summary", headers=workspace["auth"], params={"start": (today - timedelta(days=59)).isoformat(), "end": today.isoformat()}).json()

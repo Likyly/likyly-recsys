@@ -118,6 +118,7 @@ from db import (
 from ids import new_recommendation_id
 from observability import coerce_request_id, get_logger, log_event, request_id_var
 from ingestion import (
+    BROWSER, SERVER, BrowserEventError, BrowserRateLimitError,
     PlanLimitError, delete_items, delete_user, fetch_items, fetch_users, record_events,
     upsert_item, upsert_items_batch, upsert_user_profile, upsert_users_batch,
 )
@@ -134,7 +135,7 @@ from db import DEFAULT_EVENT_TYPES  # noqa: E402
 from alerts import deleted_account_message, new_account_message, send_team_alert
 from welcome import send_welcome
 from placements import router as placements_router
-from site_audits import router as site_audits_router
+from site_audits import client_ip, router as site_audits_router
 # The console routes below share the window clamping and usage numbers with /analytics/*.
 from analytics import router as analytics_router, resolve_analytics_window as _resolve_analytics_window, usage_summary as _usage_summary
 from scoped_auth import require_scope
@@ -1150,7 +1151,9 @@ def _performance_totals(client_id: int, since, until, placement: Optional[str]) 
     revenue_by_day = recommendation_attributed_revenue_by_day(client_id, since, until, placement=placement)
     purchases = sum(day["purchases"] for day in revenue_by_day.values())
     revenue = round(sum(day["revenue"] for day in revenue_by_day.values()), 2)
-    return {**summary, "purchases": purchases, "revenue": revenue}, revenue_by_day
+    confirmed_purchases = sum(day["confirmed_purchases"] for day in revenue_by_day.values())
+    confirmed_revenue = round(sum(day["confirmed_revenue"] for day in revenue_by_day.values()), 2)
+    return {**summary, "purchases": purchases, "revenue": revenue, "confirmed_purchases": confirmed_purchases, "confirmed_revenue": confirmed_revenue}, revenue_by_day
 
 
 @app.get("/clients/me/analytics/detail", tags=["selfServiceClient"], response_model=AnalyticsDetailOut, summary="Recommendation performance - trend, comparison, by placement, revenue, top items", responses=_errors(401, 403, 404))
@@ -1205,7 +1208,10 @@ async def get_my_analytics_detail(
         },
         "timeseries": timeseries,
         "by_placement": recommendation_performance_by_placement_with_revenue(client_id, since, until),
-        "revenue": {"purchases": totals["purchases"], "revenue": totals["revenue"]},
+        "revenue": {
+            "purchases": totals["purchases"], "revenue": totals["revenue"],
+            "confirmed_purchases": totals["confirmed_purchases"], "confirmed_revenue": totals["confirmed_revenue"],
+        },
         "top_items": recommendation_top_items(client_id, since, until, limit=10),
         "admin_view": admin_view,
     }
@@ -2308,13 +2314,28 @@ def shopify_link_delete(client_id: int = Depends(get_current_client_id)):
 # Events
 # ---------------------------------------------------------------------------
 
-def _record_one(client_id: int, product_type: str, event_type: str, payload: Event, background_tasks: BackgroundTasks, label: str) -> EventResult:
+def _record(caller: Caller, request: Request, product_type: str, events: list):
+    """record_events for an API-key route: the public key's events are "browser" ones, within the
+    bounds ingestion sets for them (see _check_browser_events), the secret key's are "server"."""
+    browser = caller.scope != "secret"
+    try:
+        return record_events(
+            caller.client_id, product_type, events,
+            via=BROWSER if browser else SERVER, visitor=client_ip(request) if browser else None,
+        )
+    except BrowserEventError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    except BrowserRateLimitError as error:
+        raise HTTPException(status_code=429, detail=str(error), headers={"Retry-After": "3600"})
+
+
+def _record_one(caller: Caller, request: Request, product_type: str, event_type: str, payload: Event, background_tasks: BackgroundTasks, label: str) -> EventResult:
     """The one path behind /events/purchase, /events/view and /events/{event_type}: the
     specialized routes are only URL shortcuts for the generic one, never a second
     implementation."""
-    outcome = record_events(client_id, product_type, [(event_type, payload)])
+    outcome = _record(caller, request, product_type, [(event_type, payload)])
     if outcome.carries_signal:
-        maybe_trigger_auto_retrain(client_id, product_type, background_tasks)
+        maybe_trigger_auto_retrain(caller.client_id, product_type, background_tasks)
     duplicate = outcome.duplicates > 0
     return EventResult(
         message=f"{label} event already recorded (duplicate event_id ignored)" if duplicate else f"{label} event recorded",
@@ -2327,14 +2348,14 @@ def _record_one(client_id: int, product_type: str, event_type: str, payload: Eve
     responses=_errors(401, 422),
 )
 def events_purchase(
-    data_product_type: Catalog, payload: Event, background_tasks: BackgroundTasks,
-    client_id: int = Depends(get_current_client_id_public_ok),
+    data_product_type: Catalog, payload: Event, background_tasks: BackgroundTasks, request: Request,
+    caller: Caller = Depends(get_caller_public_ok),
 ):
     """Shortcut for `POST /events/{event_type}` with `event_type=purchase` - same body, same
     behavior. Put `price`, `currency`, `order_id`, `revenue` in `properties` and send an
     `event_id` (e.g. `evt_<order_id>_<item_id>`) so a retried request can't double-count the
     purchase. Accepts the public key."""
-    return _record_one(client_id, data_product_type, PURCHASE, payload, background_tasks, "Purchase")
+    return _record_one(caller, request, data_product_type, PURCHASE, payload, background_tasks, "Purchase")
 
 
 @app.post(
@@ -2342,13 +2363,13 @@ def events_purchase(
     responses=_errors(401, 422),
 )
 def events_view(
-    data_product_type: Catalog, payload: Event, background_tasks: BackgroundTasks,
-    client_id: int = Depends(get_current_client_id_public_ok),
+    data_product_type: Catalog, payload: Event, background_tasks: BackgroundTasks, request: Request,
+    caller: Caller = Depends(get_caller_public_ok),
 ):
     """Shortcut for `POST /events/{event_type}` with `event_type=view` - same body, same
     behavior. Works for an anonymous visitor: send `session_id` instead of `user_id`.
     Accepts the public key."""
-    return _record_one(client_id, data_product_type, VIEW, payload, background_tasks, "View")
+    return _record_one(caller, request, data_product_type, VIEW, payload, background_tasks, "View")
 
 
 @app.post(
@@ -2376,14 +2397,15 @@ def events_identify(payload: IdentifyRequest, data_product_type: Catalog, client
     responses=_errors(401, 422),
 )
 def events_batch(
-    payload: EventBatch, data_product_type: Catalog, background_tasks: BackgroundTasks,
-    client_id: int = Depends(get_current_client_id_public_ok),
+    payload: EventBatch, data_product_type: Catalog, background_tasks: BackgroundTasks, request: Request,
+    caller: Caller = Depends(get_caller_public_ok),
 ):
     """Up to 1000 events in one request, each with its own `event_type` - for server-side
     tracking, imports, or a browser SDK flushing a queue. All-or-nothing validation (a
     malformed event gives a `422` naming its position and nothing is recorded); events whose
     `event_id` was already recorded are skipped and counted in `duplicates`. Accepts the public key."""
-    outcome = record_events(client_id, data_product_type, [(e.event_type, e) for e in payload.events])
+    client_id = caller.client_id
+    outcome = _record(caller, request, data_product_type, [(e.event_type, e) for e in payload.events])
     if outcome.carries_signal:
         maybe_trigger_auto_retrain(client_id, data_product_type, background_tasks)
     log_event(
@@ -2399,7 +2421,7 @@ def events_batch(
 )
 def events_track(
     event_type: EventTypePath, data_product_type: Catalog, payload: Event,
-    background_tasks: BackgroundTasks, client_id: int = Depends(get_current_client_id_public_ok),
+    background_tasks: BackgroundTasks, request: Request, caller: Caller = Depends(get_caller_public_ok),
 ):
     """Records one interaction of any type. Officially supported types: `impression`,
     `view`, `click`, `add_to_cart`, `remove_from_cart`, `purchase` - any other string (a
@@ -2412,7 +2434,7 @@ def events_track(
     - `event_id` makes the call idempotent: a replay records nothing and returns `duplicate: true`.
 
     Accepts the public key."""
-    return _record_one(client_id, data_product_type, event_type, payload, background_tasks, event_type)
+    return _record_one(caller, request, data_product_type, event_type, payload, background_tasks, event_type)
 
 
 def trigger_manual_training(client_id: int, product_type: str, background_tasks: BackgroundTasks) -> dict:

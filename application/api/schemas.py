@@ -616,6 +616,7 @@ class ClientUsageSummary(BaseModel):
     data_source_count: int
     data_source_limit: Optional[int] = None
     order_count: int = 0
+    confirmed_order_count: int = Field(default=0, description="Of `order_count`, the orders the store's server sent (secret key); the others were only declared by a browser (public key).")
     order_limit: Optional[int] = None
 
 
@@ -1501,6 +1502,8 @@ class PurchaseTrackingOut(BaseModel):
     purchases: int = Field(description="Purchase events received in the window.")
     attributed_purchases: int = Field(description="Of those, the ones carrying a `recommendation_id`.")
     purchases_with_price: int = Field(description="Of those, the ones whose `properties.price` is a number.")
+    purchases_confirmed: int = Field(default=0, description="Of those, the ones the store's server sent (secret key) - or confirmed, when the browser sent them first.")
+    purchases_browser_only: int = Field(default=0, description="Of those, the ones only a browser declared (public key), never confirmed by the store's server.")
     add_to_cart: int = Field(description="Add-to-cart events received in the window.")
     recommendation_clicks: int = Field(description="Clicks on a recommended item (carrying a `recommendation_id`) in the window.")
     last_purchase_at: Optional[datetime] = None
@@ -1525,6 +1528,8 @@ class AnalyticsPlacementRow(BaseModel):
 class AnalyticsRevenue(BaseModel):
     purchases: int
     revenue: float
+    confirmed_purchases: int = Field(default=0, description="Of `purchases`, the ones the store's server sent (secret key: the Shopify app's order webhook, the WordPress plugin, your backend). The others were only declared by a browser, with the public key.")
+    confirmed_revenue: float = Field(default=0.0, description="The revenue of `confirmed_purchases`.")
 
 
 class AnalyticsTotals(BaseModel):

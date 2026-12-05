@@ -1808,6 +1808,18 @@
       },
       "AnalyticsRevenue": {
         "properties": {
+          "confirmed_purchases": {
+            "default": 0,
+            "description": "Of `purchases`, the ones the store's server sent (secret key: the Shopify app's order webhook, the WordPress plugin, your backend). The others were only declared by a browser, with the public key.",
+            "title": "Confirmed Purchases",
+            "type": "integer"
+          },
+          "confirmed_revenue": {
+            "default": 0.0,
+            "description": "The revenue of `confirmed_purchases`.",
+            "title": "Confirmed Revenue",
+            "type": "number"
+          },
           "purchases": {
             "title": "Purchases",
             "type": "integer"
@@ -2671,6 +2683,12 @@
       "ClientUsageSummary": {
         "description": "Account-wide (not per-product_type) quota numbers for the self-service dashboard -\nseparate from ModelStatus, which is inherently scoped to one product_type. Backs the\nworkspace view: how many catalogs/products this account has connected/pushed, and how\nmany its plan allows - free is 50 orders a month / 1 catalog / 1 data source, Pro raises\nthem. `order_count` is the orders sent to LIKYLY this calendar month (UTC), test orders\n(properties.test) left out; past `order_limit` nothing is cut, Pro is just needed.",
         "properties": {
+          "confirmed_order_count": {
+            "default": 0,
+            "description": "Of `order_count`, the orders the store's server sent (secret key); the others were only declared by a browser (public key).",
+            "title": "Confirmed Order Count",
+            "type": "integer"
+          },
           "data_source_count": {
             "title": "Data Source Count",
             "type": "integer"
@@ -6336,6 +6354,18 @@
           "purchases": {
             "description": "Purchase events received in the window.",
             "title": "Purchases",
+            "type": "integer"
+          },
+          "purchases_browser_only": {
+            "default": 0,
+            "description": "Of those, the ones only a browser declared (public key), never confirmed by the store's server.",
+            "title": "Purchases Browser Only",
+            "type": "integer"
+          },
+          "purchases_confirmed": {
+            "default": 0,
+            "description": "Of those, the ones the store's server sent (secret key) - or confirmed, when the browser sent them first.",
+            "title": "Purchases Confirmed",
             "type": "integer"
           },
           "purchases_with_price": {

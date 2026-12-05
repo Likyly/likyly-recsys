@@ -13,6 +13,12 @@ from conftest import Q, make_tenant
 ENDPOINTS = ["/analytics/summary", "/analytics/placements", "/analytics/detail", "/analytics/items", "/analytics/plan"]
 
 
+def _money(revenue: dict) -> dict:
+    """purchases and revenue (the confirmed share is tested in test_public_key_events.py)."""
+    return {k: revenue[k] for k in ("purchases", "revenue")}
+
+
+
 def _placement(http, tenant, slug):
     response = http.post("/placements", headers=tenant.secret, json={
         "slug": slug, "name": slug, "context_type": "product_page", "product_type": "shop",
@@ -200,7 +206,7 @@ def test_purchases_and_revenue_are_attributed_per_placement(http, pro):
     assert rows["pdp"]["recommendations_served"] == 1
 
     detail = http.get("/analytics/detail", headers=pro.secret).json()
-    assert detail["revenue"] == {"purchases": 4, "revenue": 82.5}
+    assert _money(detail["revenue"]) == {"purchases": 4, "revenue": 82.5}
     assert detail["window_days"] == 30
     assert sum(point["recommendations_served"] for point in detail["timeseries"]) == 3
     # The trend carries the money too: summed over the days, it is the total.
@@ -273,14 +279,14 @@ def test_one_client_never_sees_another_clients_numbers(http, pro):
     summary = http.get("/analytics/summary", headers=other.secret).json()
     assert (summary["recommendations_served"], summary["impressions"], summary["clicks"]) == (0, 0, 0)
     assert http.get("/analytics/placements", headers=other.secret).json()["placements"] == []
-    assert http.get("/analytics/detail", headers=other.secret).json()["revenue"] == {"purchases": 1, "revenue": 1000.0}
+    assert _money(http.get("/analytics/detail", headers=other.secret).json()["revenue"]) == {"purchases": 1, "revenue": 1000.0}
     other_items = http.get("/analytics/items", headers=other.secret).json()["items"]
     assert [row["item_id"] for row in other_items] == ["other-1"]
     assert other_items[0]["recommended"] == 0
     assert http.get("/analytics/plan", headers=other.secret).json()["usage"]["product_count"] == 1
 
     mine = http.get("/analytics/detail", headers=pro.secret).json()["revenue"]
-    assert mine == {"purchases": 1, "revenue": 50.0}
+    assert _money(mine) == {"purchases": 1, "revenue": 50.0}
     my_items = http.get("/analytics/items", headers=pro.secret).json()["items"]
     assert "other-1" not in {row["item_id"] for row in my_items}
 

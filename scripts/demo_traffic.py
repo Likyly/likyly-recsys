@@ -38,11 +38,16 @@ def demo_key() -> str:
 def run(visits: int) -> dict:
     counts = {"visits": 0, "served": 0, "impressions": 0, "clicks": 0, "carts": 0, "purchases": 0, "errors": 0}
     with httpx.Client(base_url=API, headers={"X-API-Key": demo_key()}, timeout=30) as client:
+        visitor = {"X-Forwarded-For": "203.0.113.1"}
+
         def event(kind: str, **body) -> None:
-            if client.post(f"/events/{kind}", json=body).status_code >= 300:
+            # Each made-up visitor has its own address, as real ones do (the public key's purchase
+            # ceiling counts per visitor).
+            if client.post(f"/events/{kind}", json=body, headers=visitor).status_code >= 300:
                 counts["errors"] += 1
 
         for v in range(visits):
+            visitor["X-Forwarded-For"] = f"203.0.113.{v % 250 + 1}"
             session = f"demo-sess-{uuid.uuid4().hex[:10]}"
             user = f"demo-user-{random.randrange(25)}" if random.random() < 0.33 else None
             who = {"session_id": session, **({"user_id": user} if user else {})}

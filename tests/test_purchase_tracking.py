@@ -38,7 +38,7 @@ def test_nothing_received_yet(http, workspace):
     assert r.status_code == 200, r.text
     assert r.json() == {
         "window_days": 30, "purchases": 0, "attributed_purchases": 0, "purchases_with_price": 0,
-        "add_to_cart": 0, "recommendation_clicks": 0, "last_purchase_at": None,
+        "purchases_confirmed": 0, "purchases_browser_only": 0, "add_to_cart": 0, "recommendation_clicks": 0, "last_purchase_at": None,
     }
 
 

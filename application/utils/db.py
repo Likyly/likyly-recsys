@@ -450,6 +450,9 @@ class InteractionModel(Base):
     # Attribution to the recommendation call that surfaced the item (recommendations table).
     recommendation_id = Column(String, nullable=True)
     placement = Column(String, nullable=True)
+    # "server" (secret key, console import) or "browser" (public key) - see migration 0014.
+    # A browser purchase the server sends again under the same event_id becomes "server".
+    via = Column(String(8), nullable=True)
     # Free-form event payload (price, currency, order_id, revenue, ...). Not read by the engine.
     properties = Column(JSONB, nullable=True)
 
@@ -1779,6 +1782,20 @@ def count_orders_since(client_id: int, since: datetime) -> int:
         return int(session.execute(sql, {"client_id": client_id, "since": since}).scalar() or 0)
 
 
+def count_confirmed_orders_since(client_id: int, since: datetime) -> int:
+    """Of count_orders_since's orders, the ones the store's server sent (via = 'server': the
+    Shopify app's order webhook, the WordPress plugin, a backend with the secret key) - the
+    others were only declared by a browser, with the public key anyone can read."""
+    sql = text(
+        "SELECT COUNT(DISTINCT COALESCE(i.properties->>'order_id', "
+        "  COALESCE(i.user_id::text, i.session_id, i.id::text) || '@' || date_trunc('minute', i.occurred_at)::text)) "
+        "FROM interactions i WHERE i.client_id = :client_id AND i.event_type = 'purchase' AND i.occurred_at >= :since "
+        "AND i.via = 'server' AND NOT COALESCE(i.properties @> '{\"test\": true}'::jsonb, false)"
+    )
+    with SessionLocal() as session:
+        return int(session.execute(sql, {"client_id": client_id, "since": since}).scalar() or 0)
+
+
 def count_products_for_client(client_id: int) -> int:
     """Total catalog size for this client, across all its product_types - the product
     guard (the same on every plan) is an account-wide limit, not a per-catalog one."""
@@ -2157,8 +2174,16 @@ def insert_interactions(rows: list[dict[str, Any]]) -> int:
         (row["client_id"], row["event_id"]) for row in rows
         if row.get("event_id") and isinstance(row.get("properties"), dict) and row["properties"].get("test") is True
     })
+    # The store's server confirming an event the browser already sent (the Shopify pixel's
+    # purchase, then the app's order webhook): the row recorded first becomes "server".
+    confirmed_ids = sorted({(row["client_id"], row["event_id"]) for row in rows if row.get("event_id") and row.get("via") == "server"})
     with SessionLocal() as session:
         inserted = len(session.execute(statement).all())
+        for client_id, event_id in confirmed_ids:
+            session.execute(
+                text("UPDATE interactions SET via = 'server' WHERE client_id = :client_id AND event_id = :event_id AND via IS DISTINCT FROM 'server'"),
+                {"client_id": client_id, "event_id": event_id},
+            )
         for client_id, event_id in test_ids:
             session.execute(
                 text(
@@ -3280,12 +3305,18 @@ def recommendation_attributed_revenue(client_id: int, since, until=None, placeme
         rows = query.all()
 
     purchases = len(rows)
-    revenue = 0.0
+    revenue = confirmed_revenue = 0.0
     for r in rows:
         price = (r.properties or {}).get("price")
         if isinstance(price, (int, float)):
             revenue += price * (r.quantity or 1)
-    return {"purchases": purchases, "revenue": round(revenue, 2)}
+            if r.via == "server":
+                confirmed_revenue += price * (r.quantity or 1)
+    return {
+        "purchases": purchases, "revenue": round(revenue, 2),
+        # Of those, the ones the store's server sent (secret key) - see InteractionModel.via.
+        "confirmed_purchases": sum(1 for r in rows if r.via == "server"), "confirmed_revenue": round(confirmed_revenue, 2),
+    }
 
 
 def attributed_purchase_currency(client_id: int, since, until=None) -> Optional[str]:
@@ -3317,6 +3348,8 @@ def purchase_tracking_status(client_id: int, since) -> dict[str, Any]:
         "  COUNT(*) FILTER (WHERE i.event_type = 'purchase') AS purchases, "
         "  COUNT(*) FILTER (WHERE i.event_type = 'purchase' AND i.recommendation_id IS NOT NULL) AS attributed, "
         "  COUNT(*) FILTER (WHERE i.event_type = 'purchase' AND jsonb_typeof(i.properties->'price') = 'number') AS with_price, "
+        "  COUNT(*) FILTER (WHERE i.event_type = 'purchase' AND i.via = 'server') AS confirmed, "
+        "  COUNT(*) FILTER (WHERE i.event_type = 'purchase' AND i.via = 'browser') AS browser_only, "
         "  COUNT(*) FILTER (WHERE i.event_type = 'add_to_cart') AS add_to_cart, "
         "  COUNT(*) FILTER (WHERE i.event_type = 'click' AND i.recommendation_id IS NOT NULL) AS clicks, "
         "  MAX(i.occurred_at) FILTER (WHERE i.event_type = 'purchase') AS last_purchase_at "
@@ -3328,6 +3361,8 @@ def purchase_tracking_status(client_id: int, since) -> dict[str, Any]:
         "purchases": int(row["purchases"] or 0),
         "attributed_purchases": int(row["attributed"] or 0),
         "purchases_with_price": int(row["with_price"] or 0),
+        "purchases_confirmed": int(row["confirmed"] or 0),
+        "purchases_browser_only": int(row["browser_only"] or 0),
         "add_to_cart": int(row["add_to_cart"] or 0),
         "recommendation_clicks": int(row["clicks"] or 0),
         "last_purchase_at": row["last_purchase_at"],
@@ -3401,7 +3436,9 @@ def recommendation_attributed_revenue_by_day(client_id: int, since, until, place
     placement_clause = "AND COALESCE(r.placement, i.placement) = :placement " if placement is not None else ""
     sql = text(
         "SELECT date_trunc('day', i.occurred_at) AS day, COUNT(*) AS purchases, "
-        f"COALESCE(SUM({_ATTRIBUTED_PRICE_SQL}), 0) AS revenue "
+        f"COALESCE(SUM({_ATTRIBUTED_PRICE_SQL}), 0) AS revenue, "
+        "COUNT(*) FILTER (WHERE i.via = 'server') AS confirmed_purchases, "
+        f"COALESCE(SUM({_ATTRIBUTED_PRICE_SQL}) FILTER (WHERE i.via = 'server'), 0) AS confirmed_revenue "
         "FROM interactions i "
         "LEFT JOIN recommendations r ON r.recommendation_id = i.recommendation_id AND r.client_id = i.client_id "
         "WHERE i.client_id = :client_id AND i.event_type = 'purchase' AND i.recommendation_id IS NOT NULL "
@@ -3414,7 +3451,13 @@ def recommendation_attributed_revenue_by_day(client_id: int, since, until, place
         params["placement"] = placement
     with SessionLocal() as session:
         rows = session.execute(sql, params).all()
-    return {row.day.date().isoformat(): {"purchases": int(row.purchases), "revenue": round(float(row.revenue), 2)} for row in rows}
+    return {
+        row.day.date().isoformat(): {
+            "purchases": int(row.purchases), "revenue": round(float(row.revenue), 2),
+            "confirmed_purchases": int(row.confirmed_purchases), "confirmed_revenue": round(float(row.confirmed_revenue), 2),
+        }
+        for row in rows
+    }
 
 
 def recommendation_top_items(client_id: int, since, until, limit: int = 10) -> list[dict[str, Any]]:

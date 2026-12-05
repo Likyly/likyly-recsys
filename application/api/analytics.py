@@ -68,6 +68,7 @@ def usage_summary(client_id: int) -> dict:
         "data_source_count": db.count_data_sources(client_id),
         "data_source_limit": limits["data_source_limit"],
         "order_count": db.count_orders_since(client_id, db.month_start()),
+        "confirmed_order_count": db.count_confirmed_orders_since(client_id, db.month_start()),
         "order_limit": limits["monthly_order_limit"],
     }
 
