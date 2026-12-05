@@ -161,12 +161,6 @@ class RecommendedProduct(Product):
     explanation: Optional[Explanation] = None
 
 
-class VectorRecommendation(BaseModel):
-    item_id: Optional[str] = None
-    work_id: str = Field(deprecated=True, description="Deprecated alias of item_id.")
-    title: str
-
-
 # --- The common recommendation response --------------------------------------------------
 
 class RecommendationStrategy(str, Enum):

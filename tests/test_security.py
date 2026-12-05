@@ -27,7 +27,6 @@ SECRET_ONLY = [
     ("GET", "/generateModel/status/abc", None),
     ("GET", "/models/versions", None),
     ("GET", "/models/status", None),
-    ("GET", "/getRec/contentVec/createIndex", None),
 ]
 
 # Operations a browser may perform with the public key: recommend and track. Nothing else - in
@@ -40,7 +39,6 @@ PUBLIC_OK = [
     ("GET", "/getRec/hybrid/u/SKU-NIKE-001/3", None),
     ("GET", "/getRec/session?viewed_item_ids=SKU-NIKE-001", None),
     ("GET", "/getRec/sessionForUser/u/3", None),
-    ("GET", "/getRec/contentVec/SKU-NIKE-001/3", None),
     ("POST", "/events/view", {"session_id": "s", "item_id": "SKU-NIKE-001"}),
     ("POST", "/events/purchase", {"session_id": "s", "item_id": "SKU-NIKE-001"}),
     ("POST", "/events/click", {"session_id": "s", "item_id": "SKU-NIKE-001"}),
@@ -68,15 +66,13 @@ def test_public_key_is_refused_on_writes_users_and_admin(http, seeded, method, p
 @pytest.mark.parametrize("method,path,body", SECRET_ONLY, ids=[f"{m} {p}" for m, p, _ in SECRET_ONLY])
 def test_secret_key_is_not_refused_anywhere_the_public_key_is(http, seeded, method, path, body):
     """(Not every call succeeds - that's the operation's business - but never 401/403.)"""
-    if path in ("/getRec/contentVec/createIndex", "/generateModel"):
-        pytest.skip("triggers Pinecone / a training job")
+    if path == "/generateModel":
+        pytest.skip("triggers a training job")
     assert call(http, method, path, seeded.secret, body).status_code not in (401, 403)
 
 
 @pytest.mark.parametrize("method,path,body", PUBLIC_OK, ids=[f"{m} {p}" for m, p, _ in PUBLIC_OK])
 def test_public_key_can_recommend_and_track(http, seeded, method, path, body):
-    if "contentVec" in path:
-        pytest.skip("Pinecone")
     assert call(http, method, path, seeded.public, body).status_code not in (401, 403)
 
 
@@ -118,7 +114,6 @@ def test_public_scope_matches_the_openapi_declaration(http):
         ("POST", "/getRec"), ("GET", "/getRec/popular/{count}"), ("GET", "/getRec/content/{product_id}/{count}"),
         ("GET", "/getRec/collaborative/{user_id}/{count}"), ("GET", "/getRec/hybrid/{user_id}/{product_id}/{count}"),
         ("GET", "/getRec/session"), ("GET", "/getRec/sessionForUser/{user_id}/{count}"),
-        ("GET", "/getRec/contentVec/{product_id}/{count}"),
         ("POST", "/events/view"), ("POST", "/events/purchase"), ("POST", "/events/batch"), ("POST", "/events/identify"), ("POST", "/events/{event_type}"),
         # Deliberate, reviewed addition (Placements feature): same safety level as POST
         # /getRec - see scoped_auth.public_ok_client_id.

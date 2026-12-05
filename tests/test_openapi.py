@@ -89,7 +89,8 @@ def test_deprecations_are_declared(spec):
     deprecated = {(m.upper(), p) for p, m, o in operations(spec) if o.get("deprecated")}
     # the deprecated routes are gone, not just flagged
     assert not [p for p in spec["paths"] if p.startswith(("/products", "/usersPurchases", "/usersRatings", "/usersPageViews"))]
-    assert deprecated <= {("GET", "/getRec/contentVec/createIndex"), ("GET", "/getRec/contentVec/{product_id}/{count}")}
+    assert not [p for p in spec["paths"] if p.startswith("/getRec/contentVec")]  # Pinecone routes removed (2026-12)
+    assert deprecated == set()
     for path in ("/items", "/items/{item_id}", "/getRec", "/events/{event_type}", "/users/{user_id}"):
         for method, operation in spec["paths"][path].items():
             assert not operation.get("deprecated"), f"{method} {path}"
@@ -166,7 +167,7 @@ def test_placement_is_a_free_string_never_an_enum_or_a_resource(spec):
 def test_placement_is_accepted_by_every_recommendation_entry_point(spec):
     assert "placement" in spec["components"]["schemas"]["RecommendationRequest"]["properties"]
     for path in spec["paths"]:
-        if path.startswith("/getRec/") and "contentVec" not in path:
+        if path.startswith("/getRec/"):
             names = {p["name"] for p in spec["paths"][path]["get"]["parameters"]}
             assert {"placement", "session_id", "response_format"} <= names, path
 

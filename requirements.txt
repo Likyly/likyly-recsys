@@ -61,7 +61,6 @@ packaging==26.3
 pandas==3.1.1
 pgvector==0.5.1
 pillow==13.0.0
-pinecone==10.3.0
 prometheus_client==0.26.0
 propcache==0.5.4
 protobuf==7.36.2

@@ -158,7 +158,6 @@ jobs:
           # not baked into the image - keeps secrets out of the pushed image layers.
           ssh -o StrictHostKeyChecking=no deployer@${{ secrets.DIGITALOCEAN_HOST }} "mkdir -p ~/app/recsys-env/application/api"
           ssh -o StrictHostKeyChecking=no deployer@${{ secrets.DIGITALOCEAN_HOST }} 'cat > ~/app/recsys-env/application/api/.env' <<ENV
-          PINECONE_API_KEY=${{ secrets.PINECONE_API_KEY }}
           DATABASE_URL=${{ secrets.DATABASE_URL }}
           SUPABASE_URL=${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY=${{ secrets.SUPABASE_SECRET_KEY }}

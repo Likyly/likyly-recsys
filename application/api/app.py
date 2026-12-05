@@ -57,7 +57,7 @@ import uvicorn
 import pandas as pd
 
 from schemas import (
-    RecommendedProduct, VectorRecommendation, User, Message, CachePurged, GenerateModelJobStatus, ModelVersion, ModelStatus, ModelOverview,
+    RecommendedProduct, User, Message, CachePurged, GenerateModelJobStatus, ModelVersion, ModelStatus, ModelOverview,
     ClientSelf, AccountDeletion,
     ClientAdminView, AdminOverview, AdminClientInsights, AdminIntegrationRow, AdminUpgradeRequest, AdminUser,
     RetentionStatus, RetentionRun,
@@ -260,10 +260,6 @@ tags_metadata = [
             "Ties between a workspace and a commerce platform's LIKYLY app. Today: the Shopify "
             "shop the LIKYLY app for Shopify connected to this workspace."
         ),
-    },
-    {
-        "name": "legacy",
-        "description": "Frozen Pinecone-based vector endpoints, kept for existing integrations only. Use `content` recommendations instead.",
     },
     {
         "name": "selfServiceClient",
@@ -712,7 +708,7 @@ app_description = (
     "TF-IDF + pgvector semantic embeddings for content similarity, implicit ALS for collaborative "
     "filtering with model versioning/promotion gating, popularity as the cold-start fallback. "
     "`POST /getRec` chooses between them for you; the strategy-specific `GET /getRec/*` endpoints "
-    "remain for expert use. Legacy Pinecone-based vector endpoints are frozen.\n\n"
+    "remain for expert use.\n\n"
     "### Errors\n"
     "Every error body is `{\"detail\": ..., \"request_id\": ...}`; the same id is in the `X-Request-ID` "
     "response header. Send your own `X-Request-ID` to correlate with your logs.\n\n"
@@ -2833,56 +2829,6 @@ async def get_rec_content(
     work_id = _known_item_or_404(client_id, data_product_type, product_id)
     records = rec_content(client_id, data_product_type, work_id, count)
     return _explicit_reply(records, "content", trace, client_id=client_id, product_type=data_product_type, background_tasks=background_tasks, response=response, item_id=product_id)
-
-
-@app.get("/getRec/contentVec/createIndex", tags=["legacy"], response_model=Message, deprecated=True, summary="Create the Pinecone index (frozen legacy)", responses=_errors(401, 403, 422))
-async def get_rec_content_vectordb_init(data_product_type: Catalog, client_id: int = Depends(get_current_client_id)):
-    """**Frozen legacy.** Create a Pinecone index from product embeddings - superseded by
-    pgvector-backed semantic similarity, already blended into `content` recommendations.
-    Kept working for existing integrations, not recommended for new ones."""
-    # List of works
-    data_works = get_data(data_product_type, product_id=None, count=None, client_id=client_id)
-    # create bag of words
-    data_similarities = get_data_similarities(data_works)
-    # get only bag of words and convert it to dictionnary
-    data_similarities["id"] = data_similarities["work_id"].astype(str)
-    # Transform list of works into dictionnary
-    data_similarities_dict = data_similarities.to_dict(orient='records')
-    data_similarities_prepared_for_vectors = data_similarities[["id", "bag_of_words"]].to_dict(orient='records')
-
-    index, model, total_vectors = model_vector_indexing(
-        data_similarities_dict,
-        data_similarities_prepared_for_vectors,
-        data_product_type,
-        client_id=client_id,
-    )
-
-    return {"message": f"OK, Vector Index was created and total of {total_vectors} vectors were added to the index"}
-
-
-@app.get("/getRec/contentVec/{product_id}/{count}", tags=["legacy"], response_model=List[VectorRecommendation], deprecated=True, summary="Similar items via Pinecone (frozen legacy)", responses=_errors(401, 404, 422))
-async def get_rec_content_vectordb(data_product_type: Catalog, product_id: str, count: RecCount, client_id: int = Depends(get_current_client_id_public_ok)):
-    """**Frozen legacy.** Content-based recommendations via a Pinecone vector index -
-    superseded by `content`. Kept working for existing integrations."""
-    work_id = _known_item_or_404(client_id, data_product_type, product_id)
-    data_works = get_data(data_product_type, product_id=None, count=None, client_id=client_id)
-    title = data_works.loc[data_works['work_id'] == work_id, 'title'].iloc[0]
-    data_similarities = get_data_similarities(data_works)
-    data_similarities["id"] = data_similarities["work_id"].astype(str)
-    data_similarities_dict = data_similarities.to_dict(orient='records')
-    data_similarities_prepared_for_vectors = data_similarities[["id", "bag_of_words"]].to_dict(orient='records')
-
-    matches = model_content_recommender_vectors(
-        data_similarities_dict, data_similarities_prepared_for_vectors, title, count,
-        data_product_type, client_id=client_id,
-    )
-    # The Pinecone ids are the engine's internal ints (as strings) - translate to the public ids.
-    external = resolve_external_ids(client_id, data_product_type, KIND_ITEM, [int(m["work_id"]) for m in matches])
-    out = []
-    for match in matches:
-        item_id = external.get(int(match["work_id"]), match["work_id"])
-        out.append({"item_id": item_id, "work_id": item_id, "title": match["title"]})
-    return out
 
 
 @app.get(

@@ -8464,37 +8464,6 @@
         "title": "ValidationError",
         "type": "object"
       },
-      "VectorRecommendation": {
-        "properties": {
-          "item_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Item Id"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "work_id": {
-            "deprecated": true,
-            "description": "Deprecated alias of item_id.",
-            "title": "Work Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "work_id",
-          "title"
-        ],
-        "title": "VectorRecommendation",
-        "type": "object"
-      },
       "WorkspaceRename": {
         "properties": {
           "display_name": {
@@ -8583,7 +8552,7 @@
     }
   },
   "info": {
-    "description": "Recommendations for any web application: send your **items** (catalog), your **users** and their **events**, get back a ranked list of items.\n\n### Quick start\n1. `PUT /items/{item_id}` (or `POST /items/import`) - push your catalog, using your own ids.\n2. `POST /events/{event_type}` (or `/events/batch`) - track what visitors do.\n3. Create a **Placement** (`POST /placements` - see the `placements` tag) and call `POST /placements/{slug}/recommend` from then on - the recommended way to ask for recommendations for a given spot on your site. `POST /getRec` (this tag) remains available as the advanced, per-call, no-persistent-config alternative. Either way you get a `recommendation_id`; send it back on the `impression` / `click` / `add_to_cart` / `purchase` events to attribute them.\n\n### Concepts\n- **Ids are your own strings** (`user_123`, `SKU-NIKE-001`, a UUID, `gid://shopify/Product/123456`). Integers are still accepted for backward compatibility and treated as their decimal string.\n- **session_id** identifies an anonymous visitor: no login needed to track or recommend. An event may carry both `user_id` and `session_id`.\n- **placement** is a free-form label of where recommendations appear (`homepage`, `cart`, ...). Not a resource, no list to maintain.\n- **data_product_type** is the catalog namespace (query parameter), used to keep several catalogs of one account apart. It is **optional**: omit it and the account's only catalog is used (`default` for a new account); an account with several catalogs must name one (`422` otherwise).\n- Multi-tenant: every request authenticates via `X-API-Key` to one account whose data is fully isolated.\n- Two-tier keys: the **secret key** (full access, server-side only) and a restricted **public key** (recommendations and event tracking only) safe to embed in client-side JS.\n\n### Under the hood\nTF-IDF + pgvector semantic embeddings for content similarity, implicit ALS for collaborative filtering with model versioning/promotion gating, popularity as the cold-start fallback. `POST /getRec` chooses between them for you; the strategy-specific `GET /getRec/*` endpoints remain for expert use. Legacy Pinecone-based vector endpoints are frozen.\n\n### Errors\nEvery error body is `{\"detail\": ..., \"request_id\": ...}`; the same id is in the `X-Request-ID` response header. Send your own `X-Request-ID` to correlate with your logs.\n\n### Rate limits (enforced at the gateway, per client IP)\n`/getRec*`: 100 req/s (burst 100) · `/events*`: 100 req/s (burst 200) · catalog & users (`/items*`, `/users*`, `/products*`): 20 req/s (burst 40) · admin & account: 5 req/s (burst 10) · CSV import: 2 req/s (burst 5) · everything else: 20 req/s (burst 10). Exceeding a limit returns `429`. Batch endpoints (`/events/batch`, `/items/import`, `/users/import`) exist to keep server-side traffic well under these.",
+    "description": "Recommendations for any web application: send your **items** (catalog), your **users** and their **events**, get back a ranked list of items.\n\n### Quick start\n1. `PUT /items/{item_id}` (or `POST /items/import`) - push your catalog, using your own ids.\n2. `POST /events/{event_type}` (or `/events/batch`) - track what visitors do.\n3. Create a **Placement** (`POST /placements` - see the `placements` tag) and call `POST /placements/{slug}/recommend` from then on - the recommended way to ask for recommendations for a given spot on your site. `POST /getRec` (this tag) remains available as the advanced, per-call, no-persistent-config alternative. Either way you get a `recommendation_id`; send it back on the `impression` / `click` / `add_to_cart` / `purchase` events to attribute them.\n\n### Concepts\n- **Ids are your own strings** (`user_123`, `SKU-NIKE-001`, a UUID, `gid://shopify/Product/123456`). Integers are still accepted for backward compatibility and treated as their decimal string.\n- **session_id** identifies an anonymous visitor: no login needed to track or recommend. An event may carry both `user_id` and `session_id`.\n- **placement** is a free-form label of where recommendations appear (`homepage`, `cart`, ...). Not a resource, no list to maintain.\n- **data_product_type** is the catalog namespace (query parameter), used to keep several catalogs of one account apart. It is **optional**: omit it and the account's only catalog is used (`default` for a new account); an account with several catalogs must name one (`422` otherwise).\n- Multi-tenant: every request authenticates via `X-API-Key` to one account whose data is fully isolated.\n- Two-tier keys: the **secret key** (full access, server-side only) and a restricted **public key** (recommendations and event tracking only) safe to embed in client-side JS.\n\n### Under the hood\nTF-IDF + pgvector semantic embeddings for content similarity, implicit ALS for collaborative filtering with model versioning/promotion gating, popularity as the cold-start fallback. `POST /getRec` chooses between them for you; the strategy-specific `GET /getRec/*` endpoints remain for expert use.\n\n### Errors\nEvery error body is `{\"detail\": ..., \"request_id\": ...}`; the same id is in the `X-Request-ID` response header. Send your own `X-Request-ID` to correlate with your logs.\n\n### Rate limits (enforced at the gateway, per client IP)\n`/getRec*`: 100 req/s (burst 100) · `/events*`: 100 req/s (burst 200) · catalog & users (`/items*`, `/users*`, `/products*`): 20 req/s (burst 40) · admin & account: 5 req/s (burst 10) · CSV import: 2 req/s (burst 5) · everything else: 20 req/s (burst 10). Exceeding a limit returns `429`. Batch endpoints (`/events/batch`, `/items/import`, `/users/import`) exist to keep server-side traffic well under these.",
     "title": "LIKYLY Recommendations API",
     "version": "0.2.0"
   },
@@ -19478,208 +19447,6 @@
         "x-required-key": "public"
       }
     },
-    "/getRec/contentVec/createIndex": {
-      "get": {
-        "deprecated": true,
-        "description": "**Frozen legacy.** Create a Pinecone index from product embeddings - superseded by\npgvector-backed semantic similarity, already blended into `content` recommendations.\nKept working for existing integrations, not recommended for new ones.",
-        "operationId": "get_rec_content_vectordb_init",
-        "parameters": [
-          {
-            "description": "Catalog namespace - keeps several catalogs of one account apart. **Optional**: when omitted, the account's only catalog is used, or `default` if it has none yet. An account with several catalogs must say which (`422` otherwise) - unless only one of them still holds items: that one is used.",
-            "in": "query",
-            "name": "data_product_type",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 64,
-                  "minLength": 1,
-                  "pattern": "^[a-zA-Z0-9_-]+$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Catalog namespace - keeps several catalogs of one account apart. **Optional**: when omitted, the account's only catalog is used, or `default` if it has none yet. An account with several catalogs must say which (`422` otherwise) - unless only one of them still holds items: that one is used.",
-              "examples": [
-                "shop"
-              ],
-              "title": "Data Product Type"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Message"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Missing, invalid or revoked `X-API-Key`."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "The public key can't do this (secret key required), or a plan limit was reached."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "The request is malformed - `detail` lists the offending fields."
-          },
-          "429": {
-            "description": "Rate limit exceeded at the API gateway - retry shortly."
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          }
-        ],
-        "summary": "Create the Pinecone index (frozen legacy)",
-        "tags": [
-          "legacy"
-        ],
-        "x-required-key": "secret"
-      }
-    },
-    "/getRec/contentVec/{product_id}/{count}": {
-      "get": {
-        "deprecated": true,
-        "description": "**Frozen legacy.** Content-based recommendations via a Pinecone vector index -\nsuperseded by `content`. Kept working for existing integrations.",
-        "operationId": "get_rec_content_vectordb",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "product_id",
-            "required": true,
-            "schema": {
-              "title": "Product Id",
-              "type": "string"
-            }
-          },
-          {
-            "description": "How many items to return.",
-            "in": "path",
-            "name": "count",
-            "required": true,
-            "schema": {
-              "description": "How many items to return.",
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Count",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Catalog namespace - keeps several catalogs of one account apart. **Optional**: when omitted, the account's only catalog is used, or `default` if it has none yet. An account with several catalogs must say which (`422` otherwise) - unless only one of them still holds items: that one is used.",
-            "in": "query",
-            "name": "data_product_type",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 64,
-                  "minLength": 1,
-                  "pattern": "^[a-zA-Z0-9_-]+$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Catalog namespace - keeps several catalogs of one account apart. **Optional**: when omitted, the account's only catalog is used, or `default` if it has none yet. An account with several catalogs must say which (`422` otherwise) - unless only one of them still holds items: that one is used.",
-              "examples": [
-                "shop"
-              ],
-              "title": "Data Product Type"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/VectorRecommendation"
-                  },
-                  "title": "Response Get Rec Content Vectordb",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Missing, invalid or revoked `X-API-Key`."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "The referenced resource does not exist for this account."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "The request is malformed - `detail` lists the offending fields."
-          },
-          "429": {
-            "description": "Rate limit exceeded at the API gateway - retry shortly."
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          }
-        ],
-        "summary": "Similar items via Pinecone (frozen legacy)",
-        "tags": [
-          "legacy"
-        ],
-        "x-required-key": "public"
-      }
-    },
     "/getRec/hybrid/{user_id}/{product_id}/{count}": {
       "get": {
         "description": "Blends content similarity to `product_id` with the user's collaborative signal:\n`score = alpha * collaborative + (1 - alpha) * content`. Degrades to pure content ranking\nwhen no model is trained or the user is unknown.",
@@ -23413,10 +23180,6 @@
     {
       "description": "Ties between a workspace and a commerce platform's LIKYLY app. Today: the Shopify shop the LIKYLY app for Shopify connected to this workspace.",
       "name": "integrations"
-    },
-    {
-      "description": "Frozen Pinecone-based vector endpoints, kept for existing integrations only. Use `content` recommendations instead.",
-      "name": "legacy"
     },
     {
       "description": "Account management for the logged-in website (Supabase session JWT, not an API key).",

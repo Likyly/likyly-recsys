@@ -62,7 +62,7 @@ changes on routes that stay** (the old form is still accepted or still emitted a
 | 13 | `GET /models/versions` and `/models/status` returned the artifact's server `file_path` | Removed from the response | Internal path, never part of the contract. | none |
 
 Not changed: authentication (`X-API-Key`, secret/public split), the `/generateModel` / `/models/*` routes,
-the account and admin routes, the frozen Pinecone endpoints (`/getRec/contentVec/*`, still flagged deprecated).
+the account and admin routes. The frozen Pinecone endpoints (`/getRec/contentVec/*`) were removed in December 2026: they accepted the public key and could create a paid index - use `GET /getRec/content/{item_id}/{count}` instead.
 
 **SDKs, the WordPress connector and the website were updated in the same change** to the new surface
 (items/users/events/`getRecommendations`); the JS, Python, PHP and MCP SDKs are now `0.2.0`. Clients built
