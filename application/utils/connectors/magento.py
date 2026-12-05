@@ -39,6 +39,7 @@ from urllib.parse import quote
 
 import requests
 
+from . import safe_http
 from ._retry import network_retry
 from .base import Connector, ConnectionTestResult, ConnectorError, NormalizedItem, PreviewResult, SyncPage
 from .field_mapping import apply_mapping, detected_fields
@@ -128,7 +129,7 @@ class MagentoConnector(Connector):
             authorization = oauth_header("GET", url, params, self.credentials)
         else:
             authorization = f"Bearer {self.credentials.get('access_token', '')}"
-        return requests.get(f"{url}?{query}" if query else url, headers={"Authorization": authorization, "Accept": "application/json"}, timeout=_TIMEOUT)
+        return safe_http.get(f"{url}?{query}" if query else url, headers={"Authorization": authorization, "Accept": "application/json"}, timeout=_TIMEOUT)
 
     def _get(self, path: str, params: Optional[dict[str, Any]] = None) -> Any:
         if not self.credentials.get("access_token"):

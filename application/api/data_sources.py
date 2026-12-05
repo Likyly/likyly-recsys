@@ -131,6 +131,8 @@ def test_data_source(data_source_id: int, payload: Optional[ConnectionTestReques
         return service.test_data_source(client_id, data_source_id, payload)
     except service.NotFoundError as error:
         raise _not_found(error)
+    except service.ValidationError as error:
+        raise _invalid(error)
 
 
 @router.post("/{data_source_id}/preview", response_model=PreviewResultOut, summary="Preview a sample + detected fields", responses=_errors(401, 403, 404, 422))
@@ -181,13 +183,12 @@ async def upload_data_source_file(data_source_id: int, file: UploadFile = File(.
     if row["type"] != "csv_upload":
         raise _invalid(service.ValidationError("Only 'csv_upload' sources accept a file upload"))
 
-    directory = os.path.join(service.UPLOADS_DIR, str(client_id))
-    os.makedirs(directory, exist_ok=True)
-    file_path = os.path.join(directory, f"{data_source_id}.csv")
+    file_path = service.uploaded_file_path(client_id, data_source_id)
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
     contents = await file.read()
     with open(file_path, "wb") as handle:
         handle.write(contents)
-    return service.update_data_source(client_id, data_source_id, DataSourceUpdate(config={"file_path": file_path}))
+    return service.set_uploaded_file(client_id, data_source_id)
 
 
 @router.post("/{data_source_id}/sync", response_model=SyncRun, status_code=202, summary="Trigger a sync", responses=_errors(401, 403, 404, 422, 429))

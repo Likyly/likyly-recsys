@@ -6,10 +6,10 @@ to change, which is the point of having a registry instead of an if/elif chain s
 across the codebase.
 """
 from dataclasses import dataclass
-from typing import Type
+from typing import Optional, Type
 
 from .base import Connector
-from .csv_file import CsvUploadConnector, RemoteFileConnector
+from .csv_file import CsvUploadConnector, RemoteFileConnector, uploaded_file_path
 from .magento import MagentoConnector
 from .rest_api import RestApiConnector
 from .shopify import ShopifyConnector
@@ -89,5 +89,13 @@ def get_source_type(type_: str) -> SourceTypeInfo:
     return info
 
 
-def build_connector(type_: str, config: dict, credentials: dict) -> Connector:
+def build_connector(type_: str, config: dict, credentials: dict, *, client_id: Optional[int] = None, data_source_id: Optional[int] = None) -> Connector:
+    """A csv_upload source reads the file uploaded for it, and only that one: its file_path is
+    rebuilt here from client_id and data_source_id, whatever its stored config says."""
+    config = dict(config or {})
+    if type_ == "csv_upload":
+        uploaded = bool(config.get("file_path"))
+        config.pop("file_path", None)
+        if uploaded and client_id is not None and data_source_id is not None:
+            config["file_path"] = uploaded_file_path(client_id, data_source_id)
     return get_source_type(type_).connector_class(config, credentials)

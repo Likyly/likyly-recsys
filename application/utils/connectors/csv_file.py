@@ -7,29 +7,43 @@ the sync engine's content-hash skip.
 import csv
 import io
 import json
+import os
 from typing import Any, Iterator, Optional
 
 import requests
 
+from . import safe_http
 from ._retry import network_retry
 from .base import Connector, ConnectionTestResult, ConnectorError, NormalizedItem, PreviewResult, SyncPage
 from .field_mapping import apply_mapping, detected_fields, suggest_mapping
 
 _TIMEOUT = 15
 
+# Where POST /data-sources/{id}/upload writes a csv_upload source's file: <UPLOADS_DIR>/<client_id>/<id>.csv.
+UPLOADS_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "api", "uploads"))
+
+
+def uploaded_file_path(client_id: int, data_source_id: int) -> str:
+    return os.path.join(UPLOADS_DIR, str(int(client_id)), f"{int(data_source_id)}.csv")
+
 
 class CsvUploadConnector(Connector):
-    """config: {"file_path": "<absolute path on disk, written by the upload endpoint>"}."""
+    """config: {"file_path": ...} - never what a caller sent: build_connector puts the source's own
+    uploaded_file_path() there (once a file was uploaded), and this connector still refuses any
+    path outside UPLOADS_DIR. A path given in a source's config would otherwise read any file the
+    server can read - another workspace's upload, the process environment."""
 
     def _read_rows(self) -> list[dict[str, Any]]:
         file_path = self.config.get("file_path")
         if not file_path:
             raise ConnectorError("No file has been uploaded to this data source yet")
+        if os.path.commonpath([os.path.realpath(file_path), UPLOADS_DIR]) != UPLOADS_DIR:
+            raise ConnectorError("No file has been uploaded to this data source yet")
         try:
             with open(file_path, "r", encoding="utf-8-sig", newline="") as handle:
                 return list(csv.DictReader(handle))
         except FileNotFoundError:
-            raise ConnectorError(f"Uploaded file is missing on disk: {file_path}")
+            raise ConnectorError("The uploaded file is missing: upload it again")
         except OSError as error:
             raise ConnectorError(f"Could not read the uploaded file: {error}")
 
@@ -59,7 +73,7 @@ class RemoteFileConnector(Connector):
 
     @network_retry
     def _request(self, headers: dict[str, str]) -> requests.Response:
-        return requests.get(self.config["url"], headers=headers, timeout=_TIMEOUT)
+        return safe_http.get(self.config["url"], headers=headers, timeout=_TIMEOUT)
 
     def _fetch_text(self) -> str:
         headers = {}

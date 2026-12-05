@@ -22,6 +22,7 @@ from typing import Any, Iterator, Optional
 
 import requests
 
+from . import safe_http
 from ._retry import network_retry
 from .base import Connector, ConnectionTestResult, ConnectorError, NormalizedItem, NotSupported, PreviewResult, SyncPage
 from .field_mapping import apply_mapping, detected_fields, suggest_mapping
@@ -49,7 +50,7 @@ class RestApiConnector(Connector):
     @network_retry
     def _request(self, params: dict[str, Any]) -> requests.Response:
         headers, basic = self._auth()
-        return requests.get(self.config["base_url"], params=params, headers=headers, auth=basic, timeout=_TIMEOUT)
+        return safe_http.get(self.config["base_url"], params=params, headers=headers, auth=basic, timeout=_TIMEOUT)
 
     def _get(self, params: dict[str, Any]) -> Any:
         try:

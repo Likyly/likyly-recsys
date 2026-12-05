@@ -56,7 +56,7 @@ class WooCommerceConnector(Connector):
                 ),
             )
         try:
-            response = requests.get(f"{site_url.rstrip('/')}/wp-json/", timeout=_TIMEOUT)
+            response = safe_http.get(f"{site_url.rstrip('/')}/wp-json/", timeout=_TIMEOUT)
         except requests.RequestException as error:
             return ConnectionTestResult(ok=False, message=f"Could not reach {site_url}: {error}")
         if not response.ok:
@@ -72,7 +72,7 @@ class WooCommerceConnector(Connector):
                 "defaults, since the plugin already sends title/description/category/url today."
             )
         try:
-            response = requests.get(
+            response = safe_http.get(
                 f"{site_url.rstrip('/')}/wp-json/wc/store/v1/products",
                 params={"per_page": limit}, timeout=_TIMEOUT,
             )

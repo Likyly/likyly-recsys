@@ -29,9 +29,12 @@ from typing import Any, Iterator, Optional
 
 import requests
 
+from . import safe_http
 from ._retry import network_retry
 from .base import Connector, ConnectionTestResult, ConnectorError, NormalizedItem, PreviewResult, SyncPage
 from .field_mapping import apply_mapping, detected_fields, suggest_mapping
+
+_SHOP_DOMAIN = re.compile(r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$")
 
 _TIMEOUT = 20
 # Shopify supports each API version about 12 months; an older one is answered with the
@@ -96,8 +99,16 @@ def color_of(product: dict[str, Any]) -> dict[str, Any]:
 class ShopifyConnector(Connector):
     supports_incremental = True
 
+    def _domain(self) -> str:
+        """The shop's own *.myshopify.com domain - the only host the Admin API answers on, and
+        never an address of LIKYLY's choosing that a typed value could redirect elsewhere."""
+        domain = str(self.config.get("shop_domain", "")).strip().lower().removeprefix("https://").rstrip("/")
+        if not _SHOP_DOMAIN.match(domain):
+            raise ConnectorError(f"Shop domain must be the shop's my-shop.myshopify.com address, not {self.config.get('shop_domain')!r}")
+        return domain
+
     def _base_url(self) -> str:
-        domain = self.config.get("shop_domain", "")
+        domain = self._domain()
         version = self.config.get("api_version", DEFAULT_API_VERSION)
         return f"https://{domain}/admin/api/{version}/products.json"
 
@@ -106,8 +117,8 @@ class ShopifyConnector(Connector):
 
     @network_retry
     def _request_token(self) -> requests.Response:
-        return requests.post(
-            f"https://{self.config.get('shop_domain', '')}/admin/oauth/access_token",
+        return safe_http.post(
+            f"https://{self._domain()}/admin/oauth/access_token",
             data={"grant_type": "client_credentials", "client_id": self.credentials.get("client_id", ""), "client_secret": self.credentials.get("client_secret", "")},
             timeout=_TIMEOUT,
         )
@@ -137,7 +148,7 @@ class ShopifyConnector(Connector):
 
     @network_retry
     def _request(self, url: str, params: Optional[dict[str, Any]]) -> requests.Response:
-        return requests.get(url, params=params, headers=self._headers(), timeout=_TIMEOUT)
+        return safe_http.get(url, params=params, headers=self._headers(), timeout=_TIMEOUT)
 
     def _get(self, url: str, params: Optional[dict[str, Any]] = None) -> requests.Response:
         try:

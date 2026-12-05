@@ -21,7 +21,10 @@ from connectors.field_mapping import apply_mapping  # noqa: E402
 from db import hash_api_key  # noqa: E402
 from sync_engine import SyncEngine  # noqa: E402
 
-UPLOADS_DIR = os.path.join(current_dir, "uploads")
+from connectors.csv_file import UPLOADS_DIR, uploaded_file_path  # noqa: E402,F401
+
+# Config keys only LIKYLY itself writes (the upload endpoint) - refused from a caller.
+RESERVED_CONFIG_KEYS = frozenset({"file_path"})
 
 
 class NotFoundError(Exception):
@@ -96,6 +99,7 @@ def create_data_source(client_id: int, payload) -> dict[str, Any]:
         type_info = get_source_type(payload.type)
     except ValueError as error:
         raise ValidationError(str(error))
+    _check_config(payload.config or {})
 
     if type_info.fixed_sync_mode:
         sync_mode = type_info.fixed_sync_mode
@@ -124,6 +128,19 @@ def create_data_source(client_id: int, payload) -> dict[str, Any]:
     return row, push_secret
 
 
+def _check_config(config: dict[str, Any]) -> None:
+    reserved = sorted(RESERVED_CONFIG_KEYS & set(config))
+    if reserved:
+        raise ValidationError(f"{', '.join(reserved)} can't be set: upload the file with POST /data-sources/{{id}}/upload")
+
+
+def set_uploaded_file(client_id: int, data_source_id: int) -> dict[str, Any]:
+    """Marks a csv_upload source as having its file (written at uploaded_file_path())."""
+    existing = _require(client_id, data_source_id)
+    config = {**(existing.get("config") or {}), "file_path": uploaded_file_path(client_id, data_source_id)}
+    return db.update_data_source(client_id, data_source_id, config=config)
+
+
 def get_data_source(client_id: int, data_source_id: int) -> dict[str, Any]:
     return _require(client_id, data_source_id)
 
@@ -143,6 +160,7 @@ def update_data_source(client_id: int, data_source_id: int, payload) -> dict[str
         fields["product_type"] = payload.product_type
         fields["cursor"] = None  # an incremental bookmark into the old catalog's history
     if payload.config is not None:
+        _check_config(payload.config)
         fields["config"] = {**(existing.get("config") or {}), **payload.config}
     if payload.credentials is not None:
         fields["credentials_encrypted"] = crypto.encrypt_credentials(payload.credentials)
@@ -172,7 +190,7 @@ def delete_data_source(client_id: int, data_source_id: int) -> None:
 
 def _connector_for(client_id: int, row: dict[str, Any]):
     credentials = crypto.decrypt_credentials(db.get_data_source_credentials_encrypted(client_id, row["id"]))
-    return build_connector(row["type"], row.get("config") or {}, credentials)
+    return build_connector(row["type"], row.get("config") or {}, credentials, client_id=client_id, data_source_id=row["id"])
 
 
 def test_data_source(client_id: int, data_source_id: int, candidate=None) -> dict[str, Any]:
@@ -180,6 +198,8 @@ def test_data_source(client_id: int, data_source_id: int, candidate=None) -> dic
     developer is about to save, without saving it or touching the source's status."""
     row = _require(client_id, data_source_id)
     trying = candidate is not None and (candidate.credentials is not None or candidate.config is not None)
+    if candidate is not None and candidate.config is not None:
+        _check_config(candidate.config)
     try:
         result_ok, result_message, result_detail = True, "", None
         if trying:
@@ -188,7 +208,7 @@ def test_data_source(client_id: int, data_source_id: int, candidate=None) -> dic
             else:
                 credentials = crypto.decrypt_credentials(db.get_data_source_credentials_encrypted(client_id, row["id"]))
             config = {**(row.get("config") or {}), **(candidate.config or {})}
-            connector = build_connector(row["type"], config, credentials)
+            connector = build_connector(row["type"], config, credentials, client_id=client_id, data_source_id=row["id"])
         else:
             connector = _connector_for(client_id, row)
         result = connector.test_connection()

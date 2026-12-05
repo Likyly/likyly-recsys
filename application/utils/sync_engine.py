@@ -86,7 +86,7 @@ class SyncEngine:
             raise NotSupported(f"'{self.data_source['type']}' sources don't support incremental sync - use mode='full'")
 
         credentials = crypto.decrypt_credentials(db.get_data_source_credentials_encrypted(self.client_id, source_id))
-        connector = build_connector(self.data_source["type"], self.data_source.get("config") or {}, credentials)
+        connector = build_connector(self.data_source["type"], self.data_source.get("config") or {}, credentials, client_id=self.client_id, data_source_id=source_id)
         field_mapping = self.data_source.get("field_mapping") or {}
 
         run_id = run_id if run_id is not None else db.start_sync_run(source_id, mode)["id"]

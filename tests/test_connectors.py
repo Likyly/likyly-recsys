@@ -122,7 +122,7 @@ def test_transient_network_error_is_retried_then_succeeds(monkeypatch):
             raise requests.ConnectionError("boom")
         return FakeResponse({"items": [{"id": "ok"}]})
 
-    monkeypatch.setattr("connectors.rest_api.requests.get", flaky_get)
+    monkeypatch.setattr("connectors.rest_api.safe_http.get", flaky_get)
     connector = RestApiConnector({"base_url": "https://x.invalid", "items_path": "items"}, {})
     result = connector.test_connection()
     assert result.ok is True
@@ -133,7 +133,7 @@ def test_exhausted_retries_surface_as_connector_error(monkeypatch):
     def always_fails(url, params=None, headers=None, auth=None, timeout=None):
         raise requests.ConnectionError("still down")
 
-    monkeypatch.setattr("connectors.rest_api.requests.get", always_fails)
+    monkeypatch.setattr("connectors.rest_api.safe_http.get", always_fails)
     connector = RestApiConnector({"base_url": "https://x.invalid", "items_path": "items"}, {})
     with pytest.raises(ConnectorError):
         connector._get({})

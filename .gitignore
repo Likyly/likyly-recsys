@@ -20,3 +20,4 @@ mlflow_artifacts/
 # local Claude Code permissions - can embed pasted API keys, never commit
 .claude/settings.local.json
 node_modules/
+application/api/uploads/

@@ -1103,6 +1103,15 @@ class DataSource(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @field_validator("config", mode="before")
+    @classmethod
+    def _hide_upload_path(cls, value: Any) -> Any:
+        """A csv_upload source's file is on LIKYLY's disk: say that it is there, never where."""
+        if isinstance(value, dict) and "file_path" in value:
+            value = {k: v for k, v in value.items() if k != "file_path"}
+            value["file_uploaded"] = True
+        return value
+
 
 class DataSourceCreated(DataSource):
     push_secret: Optional[str] = Field(default=None, description="Only present for push-mode types (woocommerce, webhook) - shown once, configure the upstream system with it.")
