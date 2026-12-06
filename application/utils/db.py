@@ -2110,6 +2110,15 @@ def list_catalog_names(client_id: int) -> list[str]:
     return sorted(set(list_product_types_for_client(client_id)) | set(declared))
 
 
+def catalogs_named_by_setup(client_id: int) -> set[str]:
+    """The catalogs a data source of the workspace writes into, even before its first sync (made
+    with the secret key, the console, the wizard or an assistant). The public key may send events
+    into them (ingestion._check_browser_events). Placements need no entry: they only take an
+    existing catalog."""
+    with SessionLocal() as session:
+        return {r[0] for r in session.query(DataSourceModel.product_type).filter_by(client_id=client_id).distinct() if r[0]}
+
+
 def catalog_labels(client_id: int) -> dict[str, Optional[str]]:
     with SessionLocal() as session:
         return {r.name: r.label for r in session.query(CatalogModel).filter_by(client_id=client_id).all()}

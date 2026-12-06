@@ -25,7 +25,7 @@ from db import (  # noqa: E402
     ADD_TO_CART, DEFAULT_EVENT_TIER, DEFAULT_EVENT_TYPES, DEFAULT_ITEM_SORT, EVENT_TYPE_ALIASES, PURCHASE, last_clicks_for, list_catalogs_for_client, utcnow, KIND_ITEM, KIND_USER, count_products_for_client,
     delete_product_profile, delete_user_data, fetch_products, fetch_user_rows,
     get_client_event_type_weights, get_client_plan, get_plan_limits, insert_interactions,
-    list_catalog_names, plan_limit_message, product_guard_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
+    list_catalog_names, catalogs_named_by_setup, plan_limit_message, product_guard_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
     upsert_product_profile, upsert_user, update_product_embedding, fetch_item_properties,
 )
 from ids import numeric_alias  # noqa: E402
@@ -428,7 +428,12 @@ def _check_browser_events(client_id: int, product_type: str, event_types: set[st
             f"Unknown event type {', '.join(repr(t) for t in unknown)}: the public key only sends the event types this "
             "workspace already has - add it in the console (Events) or send it once with the secret key"
         )
+    # The catalogs the workspace's owner made: holding items or events, created in the console,
+    # or named by a data source (before its first sync). Only a name nobody chose is
+    # refused - and the very first catalog of a brand-new workspace may come from the browser.
     catalogs = set(list_catalogs_for_client(client_id)) | set(list_catalog_names(client_id))
+    if catalogs and product_type not in catalogs:
+        catalogs |= catalogs_named_by_setup(client_id)
     if catalogs and product_type not in catalogs:
         raise BrowserEventError(f"Unknown catalog '{product_type}': the public key only writes into this workspace's existing catalogs")
     if purchases:

@@ -56,6 +56,17 @@ def test_the_public_key_writes_only_into_existing_catalogs(http, tenant):
     assert http.post("/events/view?data_product_type=other", headers=tenant.secret, json={"session_id": "s", "item_id": "a"}).status_code == 200
 
 
+def test_a_catalog_the_owner_set_up_takes_browser_events_before_its_first_sync(http, tenant):
+    """A source just connected (not synced yet) names a catalog: it's the owner's."""
+    assert http.post("/events/view?data_product_type=shop", headers=tenant.public, json={"session_id": "s", "item_id": "a"}).status_code == 200
+    assert http.post("/events/view?data_product_type=shoes", headers=tenant.public, json={"session_id": "s", "item_id": "a"}).status_code == 422
+    source = http.post("/data-sources", headers=tenant.secret, json={
+        "name": "Shoes", "type": "csv_url", "product_type": "shoes", "config": {"url": "https://example.com/shoes.csv"}})
+    assert source.status_code in (200, 201), source.text
+    assert http.post("/events/view?data_product_type=shoes", headers=tenant.public, json={"session_id": "s", "item_id": "a"}).status_code == 200
+
+
+
 def test_public_key_batches_are_small(http, tenant):
     events = [{"event_type": "view", "session_id": "s", "item_id": f"i{n}"} for n in range(ingestion.BROWSER_BATCH_LIMIT + 1)]
     assert http.post("/events/batch", headers=tenant.public, json={"events": events}).status_code == 422
