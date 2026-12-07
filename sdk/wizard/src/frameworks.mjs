@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
+import { isPrestaShop, prestashopVersion } from "./prestashop.mjs";
 
 const JS_SDK = "@likyly/sdk";
 const REACT_SDK = "@likyly/react";
@@ -314,6 +315,28 @@ function detectMagento(dir) {
   };
 }
 
+/**
+ * A PrestaShop shop (1.7.8, 8, 9): the wizard downloads the LIKYLY module into modules/likyly,
+ * installs it with bin/console and saves the public key in it (prestashop.mjs). The merchant
+ * pastes the secret key on the module's page, or gives it as LIKYLY_SECRET_KEY.
+ */
+function detectPrestaShop(dir) {
+  if (!isPrestaShop(dir)) return null;
+  const version = prestashopVersion(dir);
+  return {
+    id: "prestashop",
+    label: version ? `PrestaShop ${version}` : "PrestaShop",
+    language: "php",
+    sdkDocs: "php",
+    packages: [],
+    install: null,
+    prestashopModule: true,
+    envFile: null,
+    envVar: null,
+    starter: null,
+  };
+}
+
 /** Detect the project in `dir`. Returns `null` when nothing recognisable is found. */
 export function detectProject(dir) {
   // A Shopify theme or app first: their tooling adds a package.json, they are still Shopify.
@@ -322,6 +345,9 @@ export function detectProject(dir) {
   // Magento before the generic PHP rules (it ships Symfony and Laminas components, not a framework bundle).
   const magento = detectMagento(dir);
   if (magento) return magento;
+  // PrestaShop too: it ships Symfony, and often a package.json for its themes.
+  const prestashop = detectPrestaShop(dir);
+  if (prestashop) return prestashop;
   // WordPress next: a WP install often ships a package.json for its theme tooling.
   const wp = has(dir, "wp-config.php", "wp-config-sample.php", "wp-content") ? detectPhp(dir) : null;
   // A PHP framework next to a package.json (Laravel ships Vite, Symfony may ship Encore) is a PHP

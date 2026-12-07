@@ -9,8 +9,9 @@ import { checkCompat, describeCompat } from "./compat.mjs";
 import { checkKey, installedPackages } from "./verify.mjs";
 import { existsSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { DOCS_URL, WP_PLUGIN_URL } from "./constants.mjs";
+import { DOCS_URL, KEYS_URL, WP_PLUGIN_URL } from "./constants.mjs";
 import { APP_URL } from "./auth.mjs";
+import { connectPrestaShopModule, detectPrestaShopCli, installPrestaShopModule, PS_DOCS_URL, PS_MODULE_DIR } from "./prestashop.mjs";
 
 const ok = (text, hint) => ({ level: "ok", text, hint });
 const warn = (text, hint) => ({ level: "warn", text, hint });
@@ -23,6 +24,7 @@ export const editorLabel = (id) => EDITORS.find((e) => e.id === id)?.label ?? id
 /** What the SDK step will do, before doing it: "run" | "manual" | "plugin" | "none". */
 export function installMode(opts, project) {
   if (project.plugin) return "plugin";
+  if (project.prestashopModule) return "prestashop";
   if (!project.install) return "none";
   if (!project.install.run || !opts.install) return "manual";
   if (!opts.dryRun && !commandExists(project.install.cmd[0])) return "missing";
@@ -35,6 +37,8 @@ export async function installSdk(opts, project, onLine) {
   switch (installMode(opts, project)) {
     case "plugin":
       return [warn("WordPress: install the LIKYLY plugin, then paste your two keys in the LIKYLY menu of your admin.", WP_PLUGIN_URL)];
+    case "prestashop":
+      return installModule(opts, onLine);
     case "none":
       if (project.notes) return project.notes.map((n) => info(n));
       return project.next ? [info("Nothing to install. Then run:", project.next)] : [];
@@ -55,8 +59,56 @@ export async function installSdk(opts, project, onLine) {
   return [fail("Install failed. Run it again:", line), ...(reason ? [warn(reason.replace(/^npm error\s*/i, "").trim().slice(0, 140))] : [])];
 }
 
+/** PrestaShop: the LIKYLY module from likyly.com in modules/likyly, installed with bin/console. */
+async function installModule(opts, onLine) {
+  if (opts.dryRun) return [ok(`Would download the LIKYLY module into ${PS_MODULE_DIR} and install it (bin/console prestashop:module install likyly)`)];
+  const cli = detectPrestaShopCli(opts.dir, { commandExists });
+  const r = await installPrestaShopModule({ dir: opts.dir, cli, run: (cmd, line) => runAsync(opts.dir, cmd, line), onLine });
+  if (!r.ok) return [fail(r.error, PS_DOCS_URL)];
+  const files =
+    r.status === "same"
+      ? info(`${PS_MODULE_DIR}: the LIKYLY module ${r.version} is already there`)
+      : ok(`LIKYLY module ${r.version} → ${PS_MODULE_DIR}${r.status === "updated" ? ` (was ${r.previous})` : ""}`);
+  if (r.manual) return [files, warn("PHP not found here: install it in the back office, Modules > Module Manager > LIKYLY > Install", PS_DOCS_URL)];
+  if (r.action === "install") return [files, ok(`Module installed (${cli.label} bin/console prestashop:module install likyly)`)];
+  if (r.action === "upgrade") return [files, ok(`Module upgraded (${cli.label} bin/console prestashop:module upgrade likyly)`)];
+  return [files, info("Module already installed")];
+}
+
+/** PrestaShop: the public key into the module; with LIKYLY_SECRET_KEY, the module connected. */
+function applyModuleKey(opts, key) {
+  const where = "Modules > Module Manager > LIKYLY > Configure";
+  if (!key) return [warn(`Paste your two keys in the back office: ${where}`, PS_DOCS_URL)];
+  if (opts.dryRun) return [ok(`Would save the public key in the LIKYLY module (${PS_MODULE_DIR}/bin/likyly.php key)`)];
+  const cli = detectPrestaShopCli(opts.dir, { commandExists });
+  if (!cli) return [warn(`PHP not found here: paste your two keys in the back office, ${where}`, PS_DOCS_URL)];
+  const r = connectPrestaShopModule({ dir: opts.dir, cli, publicKey: key });
+  if (!r.ok) return [fail(`The LIKYLY module did not take the key: ${r.error}`, `Paste your two keys in the back office: ${where}`)];
+  if (r.connected) {
+    const [, sent = "0", refused = "0"] = r.output.findLast((l) => /^\d+ products sent, \d+ refused$/.test(l))?.match(/^(\d+) products sent, (\d+) refused$/) ?? [];
+    const placements = ok("Module connected: its placements are in your LIKYLY account");
+    if (Number(refused) > 0) {
+      const reason = r.output.find((l) => /LIKYLY answered|refused:/i.test(l) && !/^\d+ products sent/.test(l));
+      const several = /several catalogs/.test(reason ?? "");
+      return [
+        placements,
+        warn(
+          `${sent} products sent, ${refused} refused${reason ? `: ${reason.replace(/^.*?(LIKYLY answered)/, "$1")}` : ""}`,
+          several ? "Give this shop its own catalog name: Modules > Module Manager > LIKYLY > Configure > Advanced, then Save" : PS_DOCS_URL,
+        ),
+      ];
+    }
+    return [placements, ok(`Catalog sent: ${sent} products`)];
+  }
+  return [
+    ok("Public key → the LIKYLY module"),
+    warn(`Last step, in the back office: ${where}, paste your secret key (sk_...) and click Connect. The module sends your catalog and shows the blocks.`, KEYS_URL),
+  ];
+}
+
 /** Write the public key to the env file the framework exposes to the browser. */
 export function applyKey(opts, project, key) {
+  if (project.id === "prestashop") return applyModuleKey(opts, key);
   if (project.id === "shopify-app") return [info("The public key goes in the app's own settings (the merchant pastes it in the app's admin)")];
   if (project.keyFile) {
     if (!key) return [warn(`Add it later: put your public key (pk_...) alone in ${project.keyFile}`)];
@@ -165,6 +217,10 @@ export function describePlan(opts, project) {
   if (mode === "run") rows.push(["Run", project.install.cmd.join(" ")]);
   else if (mode === "manual" || mode === "missing") rows.push(["Show", project.install.cmd.join(" ")]);
   else if (mode === "plugin") rows.push(["Plugin", "LIKYLY for WordPress / WooCommerce"]);
+  else if (mode === "prestashop") {
+    rows.push(["Module", `LIKYLY for PrestaShop, from likyly.com → ${PS_MODULE_DIR}, then bin/console prestashop:module install likyly`]);
+    rows.push(["Key", "your public key → the module (the secret key: on the module's page, or LIKYLY_SECRET_KEY)"]);
+  }
   if (project.envFile && project.envVar) rows.push(["Key", `${project.envVar} → ${project.envFile}`]);
   if (project.keyFile) rows.push(["Key", project.keyFile]);
   if (project.starter) rows.push(["Create", project.starter.path]);

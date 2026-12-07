@@ -8,6 +8,7 @@ import { detectProject, EDITORS } from "./frameworks.mjs";
 import { SKILL_DIRS, configPath, removalStep, unapproveStep } from "./mcp.mjs";
 import { CLAUDE_COMMANDS, commandExists, runAsync, starterFiles } from "./setup.mjs";
 import { detectMagentoCli, splitCommand } from "./magento.mjs";
+import { detectPrestaShopCli, PS_MODULE_DIR } from "./prestashop.mjs";
 
 const ENV_FILES = [".env", ".env.local"];
 const KEY_LINE = /^\s*(NEXT_PUBLIC_|VITE_|PUBLIC_|NUXT_PUBLIC_|REACT_APP_)?LIKYLY_KEY\s*=.*$/;
@@ -127,6 +128,7 @@ export function planUninstall(dir) {
   // generated code and cached config still point at them). Disable it first, with the bin/magento
   // the wizard used; without one, keep the module and say what to run.
   if (project?.id === "magento") magentoSteps(dir, project, steps, kept, removed);
+  if (project?.id === "prestashop") prestashopSteps(dir, steps, kept, removed);
 
   return { steps, kept, code: codeUsingLikyly(dir, keepFiles, removed) };
 }
@@ -153,6 +155,26 @@ export async function runUninstall(dir, plan, onLine) {
     }
   }
   return results;
+}
+
+/**
+ * PrestaShop: the module uninstalled with bin/console (its settings and tables go, the LIKYLY
+ * account stays), then modules/likyly deleted. Without PHP here, the module is kept and the back
+ * office step said.
+ */
+function prestashopSteps(dir, steps, kept, removed) {
+  const moduleDir = join(dir, PS_MODULE_DIR);
+  if (!existsSync(moduleDir)) return;
+  const cli = detectPrestaShopCli(dir, { commandExists });
+  if (!cli) {
+    kept.push(`${PS_MODULE_DIR}: uninstall it in the back office (Modules > Module Manager > LIKYLY > Uninstall), then delete the folder`);
+    return;
+  }
+  steps.unshift(
+    { label: "Uninstall the LIKYLY module (bin/console prestashop:module uninstall likyly)", cmd: [...cli.cmd, "bin/console", "prestashop:module", "uninstall", "likyly"], stopOnFail: true },
+    { label: `Delete ${PS_MODULE_DIR}`, run: () => rmSync(moduleDir, { recursive: true, force: true }) },
+  );
+  removed.add(moduleDir);
 }
 
 function magentoSteps(dir, project, steps, kept, removed) {

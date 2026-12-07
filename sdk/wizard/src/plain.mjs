@@ -5,6 +5,7 @@ import { detectEditors, detectProject, findProjectsBelow } from "./frameworks.mj
 import { KEY_ENV } from "./mcp.mjs";
 import { applyKey, applyStarter, connectEditors, installSdk } from "./actions.mjs";
 import { AGENT_PROMPT, DOCS_URL, KEYS_URL, TAGLINE } from "./constants.mjs";
+import { PS_AGENT_PROMPT, PS_DOCS_URL } from "./prestashop.mjs";
 
 const color = !process.env.NO_COLOR && process.stdout.isTTY;
 const paint = (code) => (s) => (color ? `\x1b[${code}m${s}\x1b[0m` : String(s));
@@ -29,7 +30,21 @@ function chosenEditors(opts) {
   return detected.length ? detected : ["claude-code"];
 }
 
-function handOff(editors) {
+/** A shop whose LIKYLY module draws the blocks: no code to write, the assistant checks and tunes. */
+const MODULE_PROMPTS = { prestashop: { prompt: PS_AGENT_PROMPT, docs: PS_DOCS_URL } };
+
+function handOff(editors, project) {
+  const module = MODULE_PROMPTS[project?.id];
+  if (module) {
+    console.log(`\n${bold("The LIKYLY module shows the blocks: no code to write")}`);
+    if (editors.length) {
+      console.log(`  Your AI assistant can check them and tune them. Create a ${bold("developer key")} at ${KEYS_URL}, export it`);
+      console.log(`  (${dim("$")} export ${KEY_ENV}=lk_...), restart your assistant and paste:`);
+      console.log(`\n     "${module.prompt}"`);
+    }
+    console.log(`\n  Docs: ${module.docs}\n`);
+    return;
+  }
   console.log(`\n${bold("Last step: let your AI assistant finish the job")}`);
   if (editors.length) {
     console.log(`  1. Create a ${bold("developer key")} at ${KEYS_URL} and export it:`);
@@ -75,6 +90,6 @@ export async function runPlain(opts) {
   step(4, 4, "Connect your AI assistant (MCP)");
   failed += report(connectEditors(opts, editors));
 
-  handOff(editors);
+  handOff(editors, project);
   return failed ? 1 : 0;
 }
