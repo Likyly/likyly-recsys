@@ -347,6 +347,14 @@ class CachePurged(BaseModel):
     purged: int = Field(description="How many cached answers were dropped (0 is fine: nothing was cached yet).")
 
 
+class CacheStamp(BaseModel):
+    stamp: str = Field(description=(
+        "Changes whenever this account's recommendation cache is emptied (a purge from the console, "
+        "an assistant or the API, a placement edited or deleted) and when LIKYLY restarts. A cache "
+        "kept on your side puts it in its keys to be emptied with LIKYLY's."
+    ))
+
+
 class GenerateModelJobStatus(BaseModel):
     job_id: str
     status: str

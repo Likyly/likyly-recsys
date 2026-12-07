@@ -24,7 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 
 import placement_service as service  # noqa: E402
 from schemas import (  # noqa: E402
-    CachePurged, ErrorResponse, Message, Placement, PlacementCreate, PlacementHealthOut, PlacementPreviewOut,
+    CachePurged, CacheStamp, ErrorResponse, Message, Placement, PlacementCreate, PlacementHealthOut, PlacementPreviewOut,
     PlacementPreviewRequest, PlacementRecommendRequest, PlacementRecommendResponse,
     PlacementRequirementsOut, PlacementUpdate, RecentIntegrationEventsOut, TrackingRequirementsOut,
 )
@@ -110,6 +110,14 @@ def purge_all_caches(client_id: int = Depends(require_scope("placements:write"))
     placement changes; this empties them now, e.g. after a change LIKYLY cannot see (stock
     handled outside LIKYLY, a deploy of new product pages)."""
     return service.purge_cache(client_id)
+
+
+@router.get("/cache/stamp", response_model=CacheStamp, summary="Know when the recommendation cache was emptied", responses=_errors(401, 403))
+def get_cache_stamp(client_id: int = Depends(require_scope("placements:read"))):
+    """A value that changes whenever this account's recommendation cache is emptied. A server
+    keeping LIKYLY's answers (the WordPress plugin, a page cache of your own) reads it every
+    minute or so and puts it in its cache keys: a purge in the console then reaches it too."""
+    return service.cache_stamp(client_id)
 
 
 @router.post("/{slug}/cache/purge", response_model=CachePurged, summary="Empty one placement's recommendation cache", responses=_errors(401, 403, 404, 422))

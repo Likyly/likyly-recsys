@@ -11,6 +11,10 @@ It empties itself, without anyone purging it:
   source syncs all go through it) bumps that catalog's generation, part of the key too.
 `purge()` empties it by hand (console button, MCP tool, API).
 
+`stamp()` tells caches kept outside LIKYLY (the WordPress plugin's transients) that a purge
+happened: it changes with every purge of the account, and with every restart of the API, which
+empties this cache too. They put it in their own keys, so a purge reaches them as well.
+
 What is cached is the list of presented items, never the response: each call still mints its
 own recommendation_id and is logged, so attribution and analytics are unchanged.
 
@@ -19,6 +23,7 @@ workers or replicas this would need a shared store (Redis), as the rate limits i
 """
 from __future__ import annotations
 
+import secrets
 import threading
 import time
 from collections import OrderedDict
@@ -35,6 +40,9 @@ _lock = threading.Lock()
 _entries: "OrderedDict[Hashable, tuple[float, Any]]" = OrderedDict()
 _catalog_generation: dict[tuple[int, str], int] = {}
 _client_generation: dict[int, int] = {}
+_purges: dict[int, int] = {}
+# Changes at every start: the cache starts empty, so caches built on stamp() must refresh too.
+_BOOT = secrets.token_hex(4)
 _stats = {"hits": 0, "misses": 0}
 
 
@@ -101,8 +109,15 @@ def purge(client_id: int, slug: Optional[str] = None) -> int:
             del _entries[k]
         if slug is None:
             _client_generation[client_id] = _client_generation.get(client_id, 0) + 1
+        _purges[client_id] = _purges.get(client_id, 0) + 1
     hot_cache.drop_client(client_id)  # "fresh recommendations now" also means fresh popularity
     return len(doomed)
+
+
+def stamp(client_id: int) -> str:
+    """Changes with every purge of this account (one placement's or all) and every restart."""
+    with _lock:
+        return f"{_BOOT}.{_purges.get(client_id, 0)}"
 
 
 def count(client_id: int, slug: Optional[str] = None, *, now: Optional[float] = None) -> int:
@@ -117,5 +132,6 @@ def clear() -> None:
         _entries.clear()
         _catalog_generation.clear()
         _client_generation.clear()
+        _purges.clear()
         _stats.update(hits=0, misses=0)
     hot_cache.clear()

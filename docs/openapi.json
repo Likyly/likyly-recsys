@@ -2176,6 +2176,20 @@
         "title": "CachePurged",
         "type": "object"
       },
+      "CacheStamp": {
+        "properties": {
+          "stamp": {
+            "description": "Changes whenever this account's recommendation cache is emptied (a purge from the console, an assistant or the API, a placement edited or deleted) and when LIKYLY restarts. A cache kept on your side puts it in its keys to be emptied with LIKYLY's.",
+            "title": "Stamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stamp"
+        ],
+        "title": "CacheStamp",
+        "type": "object"
+      },
       "CatalogCreate": {
         "description": "A new, empty catalog - its connector or its first items fill it afterwards.",
         "properties": {
@@ -22125,6 +22139,54 @@
           "placements"
         ],
         "x-required-key": "scope:placements:write"
+      }
+    },
+    "/placements/cache/stamp": {
+      "get": {
+        "description": "A value that changes whenever this account's recommendation cache is emptied. A server\nkeeping LIKYLY's answers (the WordPress plugin, a page cache of your own) reads it every\nminute or so and puts it in its cache keys: a purge in the console then reaches it too.",
+        "operationId": "get_cache_stamp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CacheStamp"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid X-API-Key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The key presented doesn't carry the scope this endpoint requires."
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Know when the recommendation cache was emptied",
+        "tags": [
+          "placements"
+        ],
+        "x-required-key": "scope:placements:read"
       }
     },
     "/placements/{slug}": {

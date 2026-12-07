@@ -512,6 +512,10 @@ def get_recent_events(client_id: int, slug: str, window_hours: int = 24, limit: 
     return {"slug": slug, "window_hours": window_hours, "recommendation_calls": calls, "interactions": interactions}
 
 
+def cache_stamp(client_id: int) -> dict[str, Any]:
+    return {"stamp": rec_cache.stamp(client_id)}
+
+
 def purge_cache(client_id: int, slug: Optional[str] = None) -> dict[str, Any]:
     """Empty the anonymous recommendation cache: one placement's (checked to exist) or all."""
     if slug is not None:

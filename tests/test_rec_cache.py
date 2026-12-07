@@ -106,3 +106,31 @@ def call_slug(http, tenant, slug, context):
     response = http.post(f"/placements/{slug}/recommend", headers=tenant.public, json={"context": context})
     assert response.status_code == 200, response.text
     return response
+
+
+def test_stamp_changes_with_every_purge_of_the_account(http, seeded, other_tenant):
+    """A cache kept outside LIKYLY (the WordPress plugin's transients) puts the stamp in its keys:
+    a purge from the console, an assistant or the API, or a placement edit, has to change it."""
+    create_pdp_placement(http, seeded)
+
+    def stamp(tenant):
+        response = http.get("/placements/cache/stamp", headers=tenant.secret)
+        assert response.status_code == 200, response.text
+        return response.json()["stamp"]
+
+    first = stamp(seeded)
+    assert stamp(seeded) == first  # reading it changes nothing
+    http.post(f"/placements/{PDP_SLUG}/cache/purge", headers=seeded.secret)
+    after_one = stamp(seeded)
+    assert after_one != first
+    http.post("/placements/cache/purge", headers=seeded.secret)
+    after_all = stamp(seeded)
+    assert after_all != after_one
+    http.patch(f"/placements/{PDP_SLUG}", headers=seeded.secret, json={"limit": 2})
+    assert stamp(seeded) != after_all
+    # Another account's purge leaves this one's stamp alone.
+    before = stamp(seeded)
+    http.post("/placements/cache/purge", headers=other_tenant.secret)
+    assert stamp(seeded) == before
+    # The public key, readable in every page, does not get it.
+    assert http.get("/placements/cache/stamp", headers=seeded.public).status_code == 403
