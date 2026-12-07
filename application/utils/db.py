@@ -1728,6 +1728,31 @@ def fetch_all_interactions(product_type: str, client_id: int = DEMO_CLIENT_ID) -
     return df[columns] if not df.empty else pd.DataFrame(columns=columns)
 
 
+def fetch_interaction_totals(product_type: str, client_id: int = DEMO_CLIENT_ID) -> pd.DataFrame:
+    """Per (work_id, event_type): how many rows with a positive quantity, and their total
+    quantity - what popularity needs, summed by the database instead of loading every row (a
+    shop with months of traffic has tens of thousands of rows, most of them impressions, and
+    popularity is computed on every recommendation call)."""
+    query = (
+        select(
+            InteractionModel.work_id,
+            InteractionModel.event_type,
+            func.count().label("row_count"),
+            func.sum(InteractionModel.quantity).label("quantity"),
+        )
+        .where(
+            InteractionModel.client_id == client_id,
+            InteractionModel.product_type == product_type,
+            InteractionModel.quantity > 0,
+        )
+        .group_by(InteractionModel.work_id, InteractionModel.event_type)
+    )
+    with engine.connect() as conn:
+        df = pd.read_sql(query, conn)
+    columns = ["work_id", "event_type", "row_count", "quantity"]
+    return df[columns] if not df.empty else pd.DataFrame(columns=columns)
+
+
 def get_recent_viewed_work_ids(
     client_id: int, product_type: str, user_id: int, limit: int = 10,
 ) -> list[int]:

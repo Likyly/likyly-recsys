@@ -236,6 +236,23 @@ class TestZeroWeightEvents:
         assert not modelData.compute_popularity_scores(Q["data_product_type"], client_id=seeded.client_id).empty
         assert modelData.build_user_item_matrix(Q["data_product_type"], client_id=seeded.client_id).nnz == 0
 
+    def test_popularity_counts_rows_and_weights_quantities_per_event_type(self, http, seeded):
+        """Summed by the database per (product, event type): the same numbers as row by row."""
+        for _ in range(4):
+            track(http, seeded, "impression", {"session_id": "s", "item_id": "SKU-NIKE-001"})
+        track(http, seeded, "purchase", {"user_id": "u1", "item_id": "SKU-NIKE-001", "quantity": 2})
+        track(http, seeded, "view", {"session_id": "s", "item_id": "SKU-NIKE-001"})
+        track(http, seeded, "view", {"session_id": "s", "item_id": "SKU-ADIDAS-007"})
+        import modelData
+        weights = db.get_client_event_type_weights(seeded.client_id)
+        scores = modelData.compute_popularity_scores(Q["data_product_type"], client_id=seeded.client_id)
+        by_item = dict(zip(scores["work_id"], scores["interaction_count"]))
+        ids = db.resolve_internal_ids(seeded.client_id, Q["data_product_type"], db.KIND_ITEM, ["SKU-NIKE-001", "SKU-ADIDAS-007"])
+        assert by_item[ids["SKU-NIKE-001"]] == pytest.approx(2 * weights["purchase"] + weights["view"])
+        assert by_item[ids["SKU-ADIDAS-007"]] == pytest.approx(weights["view"])
+        ranked = scores.sort_values("popularity_score", ascending=False)["work_id"].tolist()
+        assert ranked[0] == ids["SKU-NIKE-001"]
+
     def test_impressions_do_not_trigger_auto_retrain(self, seeded):
         for _ in range(10):
             db.insert_interaction(Q["data_product_type"], 1, None, "impression", client_id=seeded.client_id, session_id="s")

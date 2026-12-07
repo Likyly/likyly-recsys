@@ -25,7 +25,7 @@ from db import (
     DEMO_CLIENT_ID, MANUAL, record_model_version, update_model_version_file_path,
     get_active_model_version, promote_model_version,
     update_product_embedding, find_similar_by_embedding,
-    fetch_all_interactions, get_client_event_type_weights, EVENT_TIER_WEIGHTS, DEFAULT_EVENT_TIER,
+    fetch_all_interactions, fetch_interaction_totals, get_client_event_type_weights, EVENT_TIER_WEIGHTS, DEFAULT_EVENT_TIER,
     get_client_self_by_id, count_products_in_catalog,
 )
 
@@ -814,23 +814,24 @@ def compute_popularity_scores(product_type, client_id=DEMO_CLIENT_ID):
     view contribution here that didn't exist before (views are still weighted far lower,
     0.2 vs purchase's 3.0), which is the intended behavior for a vertical (e.g. a
     content site) that has no "purchase"-equivalent event at all."""
-    interactions = fetch_all_interactions(product_type, client_id=client_id)
-    if interactions.empty:
+    # Summed per (product, event type) by the database: popularity runs on every recommendation
+    # call, and loading every row (mostly impressions) took a second on a shop with months of traffic.
+    totals = fetch_interaction_totals(product_type, client_id=client_id)
+    if totals.empty:
         return pd.DataFrame(columns=['work_id', 'interaction_count', 'popularity_score'])
 
     weights = get_client_event_type_weights(client_id)
     default_weight = EVENT_TIER_WEIGHTS[DEFAULT_EVENT_TIER]
-    interactions = interactions.copy()
-    interactions['weighted_quantity'] = interactions['quantity'] * interactions['event_type'].map(
-        lambda et: weights.get(et, default_weight)
-    )
+    totals = totals.copy()
+    totals['weight'] = totals['event_type'].map(lambda et: weights.get(et, default_weight))
     # Impressions & co. (weight 0) must not make an item look popular - see DEFAULT_EVENT_TYPES.
-    interactions = interactions[interactions['weighted_quantity'] > 0]
-    if interactions.empty:
+    totals = totals[totals['weight'] > 0]
+    if totals.empty:
         return pd.DataFrame(columns=['work_id', 'interaction_count', 'popularity_score'])
 
-    grouped = interactions.groupby('work_id')['weighted_quantity'].agg(
-        interactor_count='count', interaction_count='sum'
+    totals['weighted_quantity'] = totals['quantity'].astype(float) * totals['weight']
+    grouped = totals.groupby('work_id').agg(
+        interactor_count=('row_count', 'sum'), interaction_count=('weighted_quantity', 'sum'),
     ).reset_index()
 
     m = grouped['interactor_count'].quantile(0.80)
