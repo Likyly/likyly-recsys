@@ -24,6 +24,8 @@ import time
 from collections import OrderedDict
 from typing import Any, Hashable, Optional
 
+import hot_cache
+
 TTL_SECONDS = 3600
 MAX_ENTRIES = 50_000
 # Strategies whose answer does not depend on who the anonymous visitor is.
@@ -99,7 +101,8 @@ def purge(client_id: int, slug: Optional[str] = None) -> int:
             del _entries[k]
         if slug is None:
             _client_generation[client_id] = _client_generation.get(client_id, 0) + 1
-        return len(doomed)
+    hot_cache.drop_client(client_id)  # "fresh recommendations now" also means fresh popularity
+    return len(doomed)
 
 
 def count(client_id: int, slug: Optional[str] = None, *, now: Optional[float] = None) -> int:
@@ -115,3 +118,4 @@ def clear() -> None:
         _catalog_generation.clear()
         _client_generation.clear()
         _stats.update(hits=0, misses=0)
+    hot_cache.clear()

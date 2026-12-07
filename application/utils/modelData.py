@@ -28,6 +28,7 @@ from db import (
     fetch_all_interactions, fetch_interaction_totals, get_client_event_type_weights, EVENT_TIER_WEIGHTS, DEFAULT_EVENT_TIER,
     get_client_self_by_id, count_products_in_catalog,
 )
+import hot_cache
 
 import mlflow
 import mlflow.data
@@ -813,7 +814,14 @@ def compute_popularity_scores(product_type, client_id=DEMO_CLIENT_ID):
     computation - a client using only the default purchase/view types will see a small
     view contribution here that didn't exist before (views are still weighted far lower,
     0.2 vs purchase's 3.0), which is the intended behavior for a vertical (e.g. a
-    content site) that has no "purchase"-equivalent event at all."""
+    content site) that has no "purchase"-equivalent event at all.
+    Kept a minute (hot_cache.py): every recommendation call needs it, new events show within that."""
+    return hot_cache.get_or_load(
+        ("popularity", client_id, product_type), lambda: _compute_popularity_scores(product_type, client_id),
+    )
+
+
+def _compute_popularity_scores(product_type, client_id):
     # Summed per (product, event type) by the database: popularity runs on every recommendation
     # call, and loading every row (mostly impressions) took a second on a shop with months of traffic.
     totals = fetch_interaction_totals(product_type, client_id=client_id)

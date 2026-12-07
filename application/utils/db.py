@@ -18,6 +18,8 @@ from typing import Any, Optional
 
 import pandas as pd
 from dotenv import load_dotenv
+
+import hot_cache
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
@@ -971,6 +973,10 @@ def backfill_missing_default_event_types(client_id: int) -> None:
 
 
 def get_client_event_types(client_id: int) -> list[dict]:
+    return hot_cache.get_or_load(("event_types", client_id), lambda: _load_client_event_types(client_id))
+
+
+def _load_client_event_types(client_id: int) -> list[dict]:
     backfill_missing_default_event_types(client_id)
     with SessionLocal() as session:
         rows = (
@@ -992,6 +998,7 @@ def upsert_client_event_type(client_id: int, event_type: str, label: str, tier: 
         obj.label = label
         obj.weight = weight
         session.commit()
+        hot_cache.drop("event_types", client_id)
         return _event_type_row_to_dict(obj)
 
 
@@ -1002,7 +1009,8 @@ def delete_client_event_type(client_id: int, event_type: str) -> bool:
             return False
         session.delete(obj)
         session.commit()
-        return True
+    hot_cache.drop("event_types", client_id)
+    return True
 
 
 def get_client_event_type_weights(client_id: int) -> dict[str, float]:
@@ -1011,9 +1019,7 @@ def get_client_event_type_weights(client_id: int) -> dict[str, float]:
     normally happen (ingestion auto-registers on first use - see
     record_interaction_event in app.py), but callers should still use dict.get with the
     default-tier weight as a fallback rather than assume every key exists."""
-    with SessionLocal() as session:
-        rows = session.query(ClientEventTypeModel).filter_by(client_id=client_id).all()
-        return {r.event_type: r.weight for r in rows}
+    return {t["event_type"]: t["weight"] for t in get_client_event_types(client_id)}
 
 
 def get_dominant_event_type(client_id: int) -> Optional[dict]:
@@ -1114,6 +1120,10 @@ def get_client_plan(client_id: int) -> str:
     """Used at every quota enforcement site instead of the old `client_id ==
     DEMO_CLIENT_ID` check - falls back to the free plan if the client row is somehow
     gone, same fail-closed reasoning as get_plan_limits()."""
+    return hot_cache.get_or_load(("plan", client_id), lambda: _load_client_plan(client_id))
+
+
+def _load_client_plan(client_id: int) -> str:
     with SessionLocal() as session:
         client = session.get(ClientModel, client_id)
         return client.plan if client else PLAN_FREE
@@ -1123,7 +1133,8 @@ def set_client_plan(client_id: int, plan: str) -> bool:
     with SessionLocal() as session:
         result = session.query(ClientModel).filter_by(id=client_id).update({"plan": plan})
         session.commit()
-        return result > 0
+    hot_cache.drop("plan", client_id)
+    return result > 0
 
 
 # Debounces last_used_at writes so a busy client doesn't cause one on every single
@@ -1542,7 +1553,8 @@ def delete_client(client_id: int) -> bool:
             session.query(DataSourceModel).filter(DataSourceModel.id.in_(source_ids)).delete(synchronize_session=False)
         session.delete(client)
         session.commit()
-        return True
+    hot_cache.drop_client(client_id)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1580,6 +1592,24 @@ def fetch_products(
     offset: Optional[int] = None,
     search: Optional[str] = None,
     sort: str = DEFAULT_ITEM_SORT,
+) -> pd.DataFrame:
+    if work_id is None and count is None and not offset and not search and sort == DEFAULT_ITEM_SORT:
+        # The whole catalog, read several times by every recommendation call: see hot_cache.py.
+        return hot_cache.get_or_load(
+            ("products", client_id, product_type),
+            lambda: _fetch_products(product_type, None, None, client_id, None, None, sort),
+        )
+    return _fetch_products(product_type, work_id, count, client_id, offset, search, sort)
+
+
+def _fetch_products(
+    product_type: str,
+    work_id: Optional[int],
+    count: Optional[int],
+    client_id: int,
+    offset: Optional[int],
+    search: Optional[str],
+    sort: str,
 ) -> pd.DataFrame:
     query = select(ProductModel).where(
         ProductModel.client_id == client_id,
@@ -2030,7 +2060,8 @@ def upsert_product_profile(
         obj.updated_at = utcnow()
 
         session.commit()
-        return created
+    hot_cache.drop("products", client_id, product_type)
+    return created
 
 
 def delete_product_profile(product_type: str, work_id: int, client_id: int = DEMO_CLIENT_ID) -> bool:
@@ -2040,7 +2071,8 @@ def delete_product_profile(product_type: str, work_id: int, client_id: int = DEM
             return False
         session.delete(obj)
         session.commit()
-        return True
+    hot_cache.drop("products", client_id, product_type)
+    return True
 
 
 def fetch_item_properties(client_id: int, product_type: str, work_ids: list[int]) -> dict[int, Optional[dict]]:
@@ -2124,7 +2156,9 @@ def delete_catalog(client_id: int, product_type: str) -> int:
         removed = session.query(ProductModel).filter_by(client_id=client_id, product_type=product_type).delete(synchronize_session=False)
         session.query(IdMapModel).filter_by(client_id=client_id, product_type=product_type, kind=KIND_ITEM).delete(synchronize_session=False)
         session.commit()
-        return removed
+    hot_cache.drop("products", client_id, product_type)
+    hot_cache.drop("popularity", client_id, product_type)
+    return removed
 
 
 def list_catalog_names(client_id: int) -> list[str]:
@@ -2183,7 +2217,9 @@ def erase_catalog_data(client_id: int, product_type: str) -> dict[str, int]:
         }
         session.query(IdMapModel).filter_by(**scope).delete(synchronize_session=False)
         session.commit()
-        return counts
+    hot_cache.drop("products", client_id, product_type)
+    hot_cache.drop("popularity", client_id, product_type)
+    return counts
 
 
 # How far back a click can explain an add to cart or a purchase (the same 30 days as the
@@ -2508,6 +2544,7 @@ def update_product_embedding(client_id: int, product_type: str, work_id: int, em
             client_id=client_id, product_type=product_type, work_id=work_id,
         ).update({"embedding": embedding})
         session.commit()
+    hot_cache.drop("products", client_id, product_type)
 
 
 def find_similar_by_embedding(client_id: int, product_type: str, work_id: int, count: int = 4) -> list[dict]:
