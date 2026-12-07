@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { DOCS_URL, KEYS_URL, WP_PLUGIN_URL } from "./constants.mjs";
 import { APP_URL } from "./auth.mjs";
 import { connectPrestaShopModule, detectPrestaShopCli, installPrestaShopModule, PS_DOCS_URL, PS_MODULE_DIR } from "./prestashop.mjs";
+import { connectMagentoModule, installMagentoModule, magentoCli, MG_DOCS_URL, MG_MODULE_DIR, MG_SETTINGS } from "./magentoModule.mjs";
 
 const ok = (text, hint) => ({ level: "ok", text, hint });
 const warn = (text, hint) => ({ level: "warn", text, hint });
@@ -25,6 +26,7 @@ export const editorLabel = (id) => EDITORS.find((e) => e.id === id)?.label ?? id
 export function installMode(opts, project) {
   if (project.plugin) return "plugin";
   if (project.prestashopModule) return "prestashop";
+  if (project.magentoModule) return "magento";
   if (!project.install) return "none";
   if (!project.install.run || !opts.install) return "manual";
   if (!opts.dryRun && !commandExists(project.install.cmd[0])) return "missing";
@@ -39,6 +41,8 @@ export async function installSdk(opts, project, onLine) {
       return [warn("WordPress: install the LIKYLY plugin, then paste your two keys in the LIKYLY menu of your admin.", WP_PLUGIN_URL)];
     case "prestashop":
       return installModule(opts, onLine);
+    case "magento":
+      return installMagento(opts, onLine);
     case "none":
       if (project.notes) return project.notes.map((n) => info(n));
       return project.next ? [info("Nothing to install. Then run:", project.next)] : [];
@@ -73,6 +77,57 @@ async function installModule(opts, onLine) {
   if (r.action === "install") return [files, ok(`Module installed (${cli.label} bin/console prestashop:module install likyly)`)];
   if (r.action === "upgrade") return [files, ok(`Module upgraded (${cli.label} bin/console prestashop:module upgrade likyly)`)];
   return [files, info("Module already installed")];
+}
+
+const MG_INSTALL = `unzip likyly-magento.zip -d ${MG_MODULE_DIR}, then bin/magento module:enable Likyly_Recommendations && bin/magento setup:upgrade`;
+
+/** Magento: the LIKYLY module from likyly.com in app/code/Likyly/Recommendations, enabled with bin/magento. */
+async function installMagento(opts, onLine) {
+  if (opts.dryRun) return [ok(`Would download the LIKYLY module into ${MG_MODULE_DIR} and enable it (bin/magento module:enable, setup:upgrade)`)];
+  const cli = magentoCli(opts.dir, { commandExists });
+  const r = await installMagentoModule({ dir: opts.dir, cli, run: (cmd, line) => runAsync(opts.dir, cmd, line), onLine });
+  if (r.production) return [warn(`${r.error}. Install the module with your deploy (${MG_INSTALL}, setup:di:compile, setup:static-content:deploy):`, MG_DOCS_URL)];
+  if (!r.ok) return [fail(r.error, MG_DOCS_URL)];
+  const previous = r.previous === "wizard" ? "the earlier wizard's module" : r.previous;
+  const files =
+    r.status === "same"
+      ? info(`${MG_MODULE_DIR}: the LIKYLY module ${r.version} is already there`)
+      : ok(`LIKYLY module ${r.version} → ${MG_MODULE_DIR}${r.status === "updated" ? ` (replaces ${previous})` : ""}`);
+  if (r.manual) return [files, warn("bin/magento not found from here: run bin/magento module:enable Likyly_Recommendations && bin/magento setup:upgrade", MG_DOCS_URL)];
+  if (r.action === "install") return [files, ok(`Module enabled (${cli.label} module:enable, setup:upgrade, cache:flush)`)];
+  if (r.action === "upgrade") return [files, ok(`Module updated (${cli.label} setup:upgrade, cache:flush)`)];
+  return [files, info("Module already enabled")];
+}
+
+/** Magento: the public key into the module; with LIKYLY_SECRET_KEY, the module connected. */
+function applyMagentoKey(opts, key) {
+  if (!key) return [warn(`Paste your two keys in the Magento admin: ${MG_SETTINGS}`, MG_DOCS_URL)];
+  if (opts.dryRun) return [ok("Would save the public key in the LIKYLY module (bin/magento likyly:key)")];
+  const cli = magentoCli(opts.dir, { commandExists });
+  if (!cli) return [warn(`bin/magento not found from here: paste your two keys in the Magento admin, ${MG_SETTINGS}`, MG_DOCS_URL)];
+  const r = connectMagentoModule({ dir: opts.dir, cli, publicKey: key });
+  if (!r.ok) return [fail(`The LIKYLY module did not take the key: ${r.error}`, `Paste your two keys in the Magento admin: ${MG_SETTINGS}`)];
+  if (r.connected) {
+    const placements = ok("Module connected: its placements are in your LIKYLY account");
+    if (r.refused > 0) {
+      const reason = r.output.find((l) => /LIKYLY answered|refused/i.test(l) && !/^Catalog: \d+ products sent/.test(l));
+      const several = /several catalogs/.test(reason ?? "");
+      return [
+        placements,
+        warn(
+          `${r.sent} products sent, ${r.refused} refused${reason ? `: ${reason.replace(/^.*?(LIKYLY answered)/, "$1")}` : ""}`,
+          several ? `Give this store its own catalog name: ${MG_SETTINGS} > Catalog, then Save Config` : MG_DOCS_URL,
+        ),
+      ];
+    }
+    const later = r.output.some((l) => /the cron sends the rest/.test(l));
+    return [placements, ok(`Catalog sent: ${r.sent} products${later ? " (Magento's cron sends the rest)" : ""}`)];
+  }
+  if (r.alreadyConnected) return [ok("Public key → the LIKYLY module, already connected")];
+  return [
+    ok("Public key → the LIKYLY module"),
+    warn(`Last step, in the Magento admin: ${MG_SETTINGS}, paste your secret key (sk_...) and Save Config. The module sends your catalog and shows the blocks.`, KEYS_URL),
+  ];
 }
 
 /** PrestaShop: the public key into the module; with LIKYLY_SECRET_KEY, the module connected. */
@@ -111,6 +166,7 @@ function applyModuleKey(opts, key) {
 /** Write the public key to the env file the framework exposes to the browser. */
 export function applyKey(opts, project, key) {
   if (project.id === "prestashop") return applyModuleKey(opts, key);
+  if (project.magentoModule) return applyMagentoKey(opts, key);
   if (project.id === "shopify-app") return [info("The public key goes in the app's own settings (the merchant pastes it in the app's admin)")];
   if (project.keyFile) {
     if (!key) return [warn(`Add it later: put your public key (pk_...) alone in ${project.keyFile}`)];
@@ -222,6 +278,9 @@ export function describePlan(opts, project) {
   else if (mode === "prestashop") {
     rows.push(["Module", `LIKYLY for PrestaShop, from likyly.com → ${PS_MODULE_DIR}, then bin/console prestashop:module install likyly`]);
     rows.push(["Key", "your public key → the module (the secret key: on the module's page, or LIKYLY_SECRET_KEY)"]);
+  } else if (mode === "magento") {
+    rows.push(["Module", `LIKYLY for Magento, from likyly.com → ${MG_MODULE_DIR}, then bin/magento module:enable, setup:upgrade`]);
+    rows.push(["Key", `your public key → the module (the secret key: ${MG_SETTINGS}, or LIKYLY_SECRET_KEY)`]);
   }
   if (project.envFile && project.envVar) rows.push(["Key", `${project.envVar} → ${project.envFile}`]);
   if (project.keyFile) rows.push(["Key", project.keyFile]);

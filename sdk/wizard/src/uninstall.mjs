@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { detectProject, EDITORS } from "./frameworks.mjs";
 import { SKILL_DIRS, configPath, removalStep, unapproveStep } from "./mcp.mjs";
 import { CLAUDE_COMMANDS, commandExists, runAsync, starterFiles } from "./setup.mjs";
-import { detectMagentoCli, splitCommand } from "./magento.mjs";
+import { magentoCli, MG_MODULE_DIR } from "./magentoModule.mjs";
 import { detectPrestaShopCli, PS_MODULE_DIR } from "./prestashop.mjs";
 
 const ENV_FILES = [".env", ".env.local"];
@@ -127,7 +127,7 @@ export function planUninstall(dir) {
   // Magento: a module still enabled whose files vanish breaks bin/magento and the store (its
   // generated code and cached config still point at them). Disable it first, with the bin/magento
   // the wizard used; without one, keep the module and say what to run.
-  if (project?.id === "magento") magentoSteps(dir, project, steps, kept, removed);
+  if (project?.id === "magento") magentoSteps(dir, steps, kept, removed);
   if (project?.id === "prestashop") prestashopSteps(dir, steps, kept, removed);
 
   return { steps, kept, code: codeUsingLikyly(dir, keepFiles, removed) };
@@ -177,8 +177,15 @@ function prestashopSteps(dir, steps, kept, removed) {
   removed.add(moduleDir);
 }
 
-function magentoSteps(dir, project, steps, kept, removed) {
-  const moduleDir = join(dir, project.starter.path);
+/**
+ * Magento: the LIKYLY module folder (downloaded by the wizard, or written by an earlier one). A
+ * module still enabled whose files vanish breaks bin/magento and the store (its generated code and
+ * cached config still point at them): disabled first, with the bin/magento the wizard used; without
+ * one, the module is kept and what to run is said. Its settings stay in the database.
+ */
+function magentoSteps(dir, steps, kept, removed) {
+  const moduleDir = join(dir, MG_MODULE_DIR);
+  if (!existsSync(moduleDir)) return;
   let config = "";
   try {
     config = readFileSync(join(dir, "app/etc/config.php"), "utf8");
@@ -186,37 +193,36 @@ function magentoSteps(dir, project, steps, kept, removed) {
     // no config.php: Magento not installed, nothing enabled
   }
   const enabled = /['"]Likyly_Recommendations['"]\s*=>\s*1/.test(config);
-  if (enabled && removed.has(moduleDir)) {
-    let cli = null;
-    try {
-      cli = splitCommand(readFileSync(join(dir, ".likyly/bin-magento"), "utf8").trim());
-    } catch {
-      cli = detectMagentoCli(dir, { commandExists })?.cmd ?? null;
-    }
-    if (cli?.length) {
-      steps.unshift(
-        { label: "Disable the LIKYLY module (bin/magento module:disable Likyly_Recommendations)", cmd: [...cli, "module:disable", "Likyly_Recommendations"], stopOnFail: true },
-        { label: "Update the store (bin/magento setup:upgrade)", cmd: [...cli, "setup:upgrade", "--keep-generated"], stopOnFail: true },
-        { label: "Flush the cache (bin/magento cache:flush)", cmd: [...cli, "cache:flush"] },
-      );
-      // Once the files are gone: no empty app/code/Likyly, no disabled entry left in config.php.
-      const del = steps.find((s) => s.label === `Delete ${project.starter.path}`);
-      const removeFiles = del.run;
-      del.run = () => {
-        removeFiles();
-        const vendorDir = join(moduleDir, "..");
-        if (existsSync(vendorDir) && !readdirSync(vendorDir).length) rmSync(vendorDir, { recursive: true, force: true });
-        const configPath = join(dir, "app/etc/config.php");
-        const current = readFileSync(configPath, "utf8");
-        const cleaned = current.replace(/^[ \t]*['"]Likyly_Recommendations['"]\s*=>\s*0,?[ \t]*\r?\n/m, "");
-        if (cleaned !== current) writeFileSync(configPath, cleaned);
-      };
-    } else {
-      const i = steps.findIndex((s) => s.label === `Delete ${project.starter.path}`);
-      if (i >= 0) steps.splice(i, 1);
-      removed.delete(moduleDir);
-      kept.push(`${project.starter.path}: the module is enabled - run bin/magento module:disable Likyly_Recommendations && bin/magento setup:upgrade, then uninstall again`);
-    }
+  // Once the files are gone: no empty app/code/Likyly, no disabled entry left in config.php.
+  const remove = {
+    label: `Delete ${MG_MODULE_DIR}`,
+    run: () => {
+      rmSync(moduleDir, { recursive: true, force: true });
+      const vendorDir = join(moduleDir, "..");
+      if (existsSync(vendorDir) && !readdirSync(vendorDir).length) rmSync(vendorDir, { recursive: true, force: true });
+      const configPath = join(dir, "app/etc/config.php");
+      if (!existsSync(configPath)) return;
+      const current = readFileSync(configPath, "utf8");
+      const cleaned = current.replace(/^[ \t]*['"]Likyly_Recommendations['"]\s*=>\s*0,?[ \t]*\r?\n/m, "");
+      if (cleaned !== current) writeFileSync(configPath, cleaned);
+    },
+  };
+  kept.push('The read-only Integration "LIKYLY" in Magento, if the wizard created one: revoke it in System → Extensions → Integrations');
+  if (!enabled) {
+    steps.unshift(remove);
+    removed.add(moduleDir);
+    return;
   }
-  kept.push('The read-only Integration "LIKYLY" in Magento: revoke it in System → Extensions → Integrations if you no longer need it');
+  const cli = magentoCli(dir, { commandExists })?.cmd;
+  if (!cli?.length) {
+    kept.push(`${MG_MODULE_DIR}: the module is enabled - run bin/magento module:disable Likyly_Recommendations && bin/magento setup:upgrade, then uninstall again`);
+    return;
+  }
+  steps.unshift(
+    { label: "Disable the LIKYLY module (bin/magento module:disable Likyly_Recommendations)", cmd: [...cli, "module:disable", "Likyly_Recommendations"], stopOnFail: true },
+    { label: "Update the store (bin/magento setup:upgrade)", cmd: [...cli, "setup:upgrade", "--keep-generated"], stopOnFail: true },
+    { label: "Flush the cache (bin/magento cache:flush)", cmd: [...cli, "cache:flush"] },
+    remove,
+  );
+  removed.add(moduleDir);
 }

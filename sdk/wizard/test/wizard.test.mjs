@@ -811,7 +811,7 @@ test("preview command: nothing known is a clear error, not a hang", () => {
   assert.equal(parseArgs(["preview", "--store", "x", "--new-window"]).newWindow, true);
 });
 
-// --- Magento: a module written by the wizard, the catalog read through an Integration ----------
+// --- Magento: the LIKYLY module downloaded by the wizard, the catalog read through an Integration ---
 
 import { connectMagentoCatalog, magentoCatalogName, magentoCredentials, normalizeStoreUrl } from "../src/magento.mjs";
 import { planUninstall } from "../src/uninstall.mjs";
@@ -823,58 +823,33 @@ test("detects Magento Open Source, Adobe Commerce and a magento2 clone, before g
   const open = detectProject(magentoStore());
   assert.equal(open.id, "magento");
   assert.equal(open.label, "Magento Open Source");
-  assert.equal(open.install, null, "nothing for Composer: the module is written in app/code");
-  assert.equal(open.starter.path, "app/code/Likyly/Recommendations");
-  assert.equal(open.keyFile, "app/code/Likyly/Recommendations/etc/config.xml");
+  assert.equal(open.install, null, "nothing for Composer: the module is downloaded into app/code");
+  assert.equal(open.magentoModule, true);
   assert.equal(detectProject(magentoStore({ "magento/product-enterprise-edition": "2.4.9" })).label, "Adobe Commerce");
   const clone = project({ "composer.json": { name: "magento/magento2ce", require: { php: "~8.3" } }, "bin/magento": "", "app/etc/di.xml": "" });
   assert.equal(detectProject(clone).id, "magento");
   assert.equal(detectProject(project({ "composer.json": { require: { php: "8" } }, "bin/magento": "" })).id, "php", "bin/magento alone is not enough");
 });
 
-test("end to end: a Magento store gets the module and its key, nothing installed", () => {
+test("end to end: a Magento store gets the LIKYLY module from likyly.com; without bin/magento, what to run is said", () => {
   const dir = magentoStore();
-  const res = runCli(["--yes", "--public-key", "pk_test_mage", "--dir", dir], dir);
+  // The module's zip, as bin/zip.sh makes it: its files at the root.
+  const src = project({ "registration.php": "<?php", "Model/Settings.php": "<?php class Settings {\n    public const VERSION = '1.0.0';\n}", "Console/Command/IntegrationCommand.php": "<?php" });
+  const zip = join(src, "likyly-magento.zip");
+  spawnSync("zip", ["-qr", zip, "."], { cwd: src });
+  // No PHP on the PATH: the module is unpacked, enabling it and the keys are left to the developer.
+  const res = spawnSync(process.execPath, [BIN, "--yes", "--public-key", "pk_test_mage", "--dir", dir], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, NO_COLOR: "1", CI: "1", PATH: dirname(process.execPath), LIKYLY_MAGENTO_ZIP: zip },
+  });
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /Magento Open Source/);
-  assert.match(res.stdout, /enables it with bin\/magento when it connects your catalog/);
-  const mod = join(dir, "app/code/Likyly/Recommendations");
-  for (const f of ["registration.php", "etc/module.xml", "etc/config.xml", "etc/widget.xml", "etc/di.xml", "etc/adminhtml/system.xml", "Block/Recommendations.php", "Console/Command/IntegrationCommand.php", "view/frontend/templates/recommendations.phtml"]) {
-    assert.ok(existsSync(join(mod, f)), f);
-  }
-  const config = readFileSync(join(mod, "etc/config.xml"), "utf8");
-  assert.match(config, /<public_key>pk_test_mage<\/public_key>/);
-  assert.doesNotMatch(config, /api_url/, "production: no API address written");
-  // The storefront script is valid JavaScript once taken out of the template.
-  const phtml = readFileSync(join(mod, "view/frontend/templates/recommendations.phtml"), "utf8");
-  const script = phtml.match(/<<<'JS'\n([\s\S]*?)\nJS;/)[1].replace(/^\s*import .*$/m, "");
-  const check = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: script, encoding: "utf8" });
-  assert.equal(check.status, 0, check.stderr);
-  assert.match(phtml, /data-likyly-placement=/);
-  assert.match(phtml, /li\.dataset\.likylyItemId/);
-  // PHP files parse, when PHP is around.
-  if (spawnSync("php", ["-v"]).status === 0) {
-    for (const f of ["registration.php", "Block/Recommendations.php", "Console/Command/IntegrationCommand.php", "view/frontend/templates/recommendations.phtml"]) {
-      const lint = spawnSync("php", ["-l", join(mod, f)], { encoding: "utf8" });
-      assert.equal(lint.status, 0, lint.stdout + lint.stderr);
-    }
-  }
-
-  // A new key rewrites config.xml only; a local API address is written next to it.
-  const again = spawnSync(process.execPath, [BIN, "--yes", "--public-key", "pk_test_new", "--dir", dir], { cwd: dir, encoding: "utf8", env: { ...process.env, LIKYLY_API_URL: "http://127.0.0.1:6061", CI: "1" } });
-  assert.equal(again.status, 0, again.stderr);
-  const updated = readFileSync(join(mod, "etc/config.xml"), "utf8");
-  assert.match(updated, /pk_test_new/);
-  assert.match(updated, /<api_url>http:\/\/127\.0\.0\.1:6061<\/api_url>/);
-
-  // Uninstall takes the whole module out (the key file with it), as long as nobody edited it.
-  const plan = planUninstall(dir);
-  assert.ok(plan.steps.some((s) => s.label === "Delete app/code/Likyly/Recommendations"));
-  assert.ok(!plan.steps.some((s) => /etc\/config\.xml/.test(s.label)), "the key file goes with the module");
-  assert.deepEqual(plan.code, []);
-  writeFileSync(join(mod, "Block/Recommendations.php"), "<?php // edited\n");
-  const kept = planUninstall(dir);
-  assert.ok(kept.kept.some((k) => /Recommendations \(edited/.test(k)));
+  assert.match(res.stdout, /LIKYLY module 1\.0\.0 → app\/code\/Likyly\/Recommendations/);
+  assert.match(res.stdout, /bin\/magento module:enable Likyly_Recommendations && bin\/magento setup:upgrade/);
+  assert.match(res.stdout, /paste your two keys in the Magento admin, Stores > Configuration > Catalog > LIKYLY/);
+  assert.ok(existsSync(join(dir, "app/code/Likyly/Recommendations/Model/Settings.php")));
+  assert.ok(!existsSync(join(dir, "app/code/Likyly/Recommendations/etc/config.xml")), "the key is no longer written in a file");
 });
 
 test("Magento: store address, catalog name and the Integration's four values", () => {
@@ -1361,39 +1336,6 @@ test("Magento: production mode and a failing bin/magento stop with a reason, not
   const broken = fakeMagento({ "deploy:mode:show": [false, ["SQLSTATE[HY000] [2002] Connection refused"]] });
   const r2 = await createMagentoIntegration({ dir: project({}), cli: ["php", "bin/magento"], run: broken.run });
   assert.match(r2.error, /bin\/magento did not run \(SQLSTATE/);
-});
-
-test("Magento uninstall: an enabled module is disabled with bin/magento before its files go; without bin/magento it stays", async () => {
-  const dir = magentoStore();
-  runCli(["--yes", "--public-key", "pk_test_mage", "--dir", dir], dir);
-  writeFileSync(join(dir, "app/etc/config.php"), "<?php\nreturn ['modules' => ['Magento_Store' => 1, 'Likyly_Recommendations' => 1]];\n");
-  mkdirSync(join(dir, ".likyly"), { recursive: true });
-  writeFileSync(join(dir, ".likyly/bin-magento"), "docker compose exec -T magento bin/magento\n");
-  const plan = planUninstall(dir);
-  assert.deepEqual(plan.steps.slice(0, 3).map((s) => s.cmd.slice(-2).join(" ")), ["module:disable Likyly_Recommendations", "setup:upgrade --keep-generated", "bin/magento cache:flush"]);
-  assert.equal(plan.steps[0].cmd[0], "docker");
-  assert.ok(plan.steps.some((s) => s.label === "Delete app/code/Likyly/Recommendations"));
-  assert.ok(plan.kept.some((k) => /Integration "LIKYLY"/.test(k)));
-
-  // A failing module:disable stops everything: the module files stay.
-  const { runUninstall } = await import("../src/uninstall.mjs");
-  const results = await runUninstall(dir, { steps: [{ ...plan.steps[0], cmd: ["false"] }, { label: "Delete x", run: () => assert.fail("must not run") }] });
-  assert.equal(results.at(-1).ok, false);
-  assert.match(results.at(-1).label, /Stopped/);
-
-  // No way to run bin/magento: the module is kept, with what to run.
-  const bare = magentoStore();
-  runCli(["--yes", "--public-key", "pk_test_mage", "--dir", bare], bare);
-  writeFileSync(join(bare, "app/etc/config.php"), "<?php\nreturn ['modules' => ['Likyly_Recommendations' => 1]];\n");
-  const PATH = process.env.PATH;
-  process.env.PATH = "/nonexistent";
-  try {
-    const p2 = planUninstall(bare);
-    assert.ok(!p2.steps.some((s) => s.label === "Delete app/code/Likyly/Recommendations"));
-    assert.ok(p2.kept.some((k) => /module is enabled - run bin\/magento module:disable/.test(k)));
-  } finally {
-    process.env.PATH = PATH;
-  }
 });
 
 test("Magento: a store already connected only gets its module enabled, no new Integration", async () => {

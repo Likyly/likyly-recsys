@@ -6,6 +6,7 @@ import { KEY_ENV } from "./mcp.mjs";
 import { applyKey, applyStarter, connectEditors, installSdk } from "./actions.mjs";
 import { AGENT_PROMPT, DOCS_URL, KEYS_URL, TAGLINE } from "./constants.mjs";
 import { PS_AGENT_PROMPT, PS_DOCS_URL } from "./prestashop.mjs";
+import { MG_AGENT_PROMPT, MG_DOCS_URL } from "./magentoModule.mjs";
 
 const color = !process.env.NO_COLOR && process.stdout.isTTY;
 const paint = (code) => (s) => (color ? `\x1b[${code}m${s}\x1b[0m` : String(s));
@@ -31,7 +32,7 @@ function chosenEditors(opts) {
 }
 
 /** A shop whose LIKYLY module draws the blocks: no code to write, the assistant checks and tunes. */
-const MODULE_PROMPTS = { prestashop: { prompt: PS_AGENT_PROMPT, docs: PS_DOCS_URL } };
+const MODULE_PROMPTS = { prestashop: { prompt: PS_AGENT_PROMPT, docs: PS_DOCS_URL }, magento: { prompt: MG_AGENT_PROMPT, docs: MG_DOCS_URL } };
 
 function handOff(editors, project) {
   const module = MODULE_PROMPTS[project?.id];

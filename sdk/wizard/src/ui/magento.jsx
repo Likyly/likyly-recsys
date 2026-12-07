@@ -4,6 +4,7 @@
 // `likyly:integration` command; the credentials go straight to the LIKYLY API, the assistant never
 // sees them. The other way, kept for stores where bin/magento can't run from here: the store's
 // address and an Integration's four values, typed (the secrets masked).
+// A LIKYLY module already connected (its secret key saved) sends the catalog itself: nothing to do here.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,6 +31,7 @@ import {
   splitCommand,
 } from "../magento.mjs";
 import { MAGENTO_MODULE } from "../frameworks.mjs";
+import { magentoModuleStatus } from "../magentoModule.mjs";
 import { commandExists, runAsync } from "../setup.mjs";
 import { describeSource } from "../catalog.mjs";
 import { Checking, ExistingSource, Intro, useConnectedSource } from "./catalog.jsx";
@@ -83,6 +85,24 @@ export function MagentoCatalogStep({ apiKey, dir, onDone, standalone = false }) 
   const canRun = Boolean(dir) && hasModuleCommand(dir);
   const skip = () => onDone([{ level: "info", text: "Skipped. Connect the catalog later:", hint: LATER }], "skipped");
   const firstStage = canRun ? "how" : "store";
+  const [moduleChecked, setModuleChecked] = useState(false);
+
+  // The module connected with its secret key sends the catalog itself (and again every night).
+  useEffect(() => {
+    if (!apiKey) return;
+    const status = canRun && cli ? magentoModuleStatus({ dir, cli }) : null;
+    if (!status?.connected) return setModuleChecked(true);
+    const sync = status.sync ?? {};
+    const sent = sync.status === "running" ? `${sync.sent} of ${sync.total} products sent so far, Magento's cron sends the rest` : `${sync.sent} products sent`;
+    onDone(
+      [
+        { level: "ok", text: `Catalog sent by the LIKYLY module (catalog ${status.catalog}: ${sent})` },
+        { level: "info", text: "Every product saved is sent again at once, the whole catalog every night. To send it all now:", hint: "bin/magento likyly:sync" },
+      ],
+      status.catalog,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once
+  }, []);
 
   // A store already connected, kept: only enable the module (no new Integration).
   useEffect(() => {
@@ -218,7 +238,7 @@ export function MagentoCatalogStep({ apiKey, dir, onDone, standalone = false }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once
   }, []);
   if (!apiKey) return null;
-  if (stage === "check") return <Checking platform="Magento" />;
+  if (stage === "check" || !moduleChecked) return <Checking platform="Magento" />;
   if (stage === "existing") {
     const label = (existing.config?.store_url ?? existing.name).replace(/^https?:\/\//, "");
     return (

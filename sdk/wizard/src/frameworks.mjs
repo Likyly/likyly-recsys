@@ -287,10 +287,11 @@ export const MAGENTO_MODULE = "app/code/Likyly/Recommendations";
 /**
  * A Magento 2 store (Open Source, Mage-OS or Adobe Commerce): its composer.json requires the
  * product metapackage, or it is a clone of the magento2 repository (bin/magento + app/etc/di.xml).
- * No package to install: the wizard writes a small module (block, template, widget) that loads the
- * SDK from jsDelivr, with the public key in its etc/config.xml; the catalog is read by LIKYLY
- * through the store's REST API, with a read-only Integration the wizard creates through the
- * module's `bin/magento likyly:integration` command.
+ * The wizard downloads the LIKYLY module into app/code/Likyly/Recommendations, enables it with
+ * bin/magento and saves the public key in it (magentoModule.mjs); the merchant pastes the secret
+ * key in Stores > Configuration > Catalog > LIKYLY, or gives it as LIKYLY_SECRET_KEY - the module
+ * then sends the catalog and shows its blocks. Without it, the catalog step connects the catalog
+ * (a read-only Integration, or the products sent by the wizard for a store on this computer).
  */
 function detectMagento(dir) {
   const composer = readJson(join(dir, "composer.json"));
@@ -304,14 +305,10 @@ function detectMagento(dir) {
     sdkDocs: "typescript",
     packages: [],
     install: null,
+    magentoModule: true,
     envFile: null,
     envVar: null,
-    keyFile: `${MAGENTO_MODULE}/etc/config.xml`,
-    keyFormat: "magento-config",
-    starter: { path: MAGENTO_MODULE, template: "magento-module" },
-    notes: [
-      "Nothing to install: the wizard writes a module in app/code, then enables it with bin/magento when it connects your catalog (no admin step).",
-    ],
+    starter: null,
   };
 }
 
