@@ -17,8 +17,9 @@ The traffic is generated hour by hour, deterministically (each hour's random gen
 with the hour), and written straight into the tables the console reads - the same rows the API
 writes for a real shop. The refresh fills in every hour of the last 90 days still missing, and
 writes the last few hours again up to now (every row has an id, so nothing is written twice): the
-dashboard always ends now, and each placement's health sees calls minutes old. It runs at setup and
-then every 10 minutes from the API process (start_hourly_refresh). Older demo rows are deleted, so
+dashboard always ends now, and each placement's health sees calls minutes old. It runs at setup and,
+with LIKYLY_DEMO_SHOWROOM=on, every 10 minutes from the API process (start_hourly_refresh). Off
+since 2026-12-07: the demo workspace starts from zero and shows the real visits to its store. Older demo rows are deleted, so
 the demo stays light. Visits to the real store add their own rows, as on any shop.
 
     # creates (or repairs) the account and its workspace; the password is read from the environment
@@ -655,7 +656,9 @@ def _hourly_loop() -> None:
 
 
 def start_hourly_refresh() -> Optional[threading.Thread]:
-    if os.environ.get("LIKYLY_DEMO_SHOWROOM", "on").lower() == "off":
+    """Off unless LIKYLY_DEMO_SHOWROOM=on: since 2026-12-07 the demo workspace starts from zero
+    and only counts real visits to its store (the made-up history weighed 77k rows)."""
+    if os.environ.get("LIKYLY_DEMO_SHOWROOM", "off").lower() != "on":
         return None
     thread = threading.Thread(target=_hourly_loop, name="demo-showroom", daemon=True)
     thread.start()

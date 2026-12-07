@@ -3362,6 +3362,6 @@ if __name__ == "__main__":
     # Visitor data older than 13 months goes, once a day (retention.py). Here and not at
     # import: the tests import this module and must not purge on their own.
     retention.start_daily_purge()
-    # The prospects' demo workspace gets its hour of made-up traffic every hour (demo_showroom.py).
+    # The prospects' demo workspace's made-up traffic, only with LIKYLY_DEMO_SHOWROOM=on (demo_showroom.py).
     demo_showroom.start_hourly_refresh()
     uvicorn.run(app, host='0.0.0.0', port=6061)
