@@ -100,6 +100,8 @@ function applyModuleKey(opts, key) {
     }
     return [placements, ok(`Catalog sent: ${sent} products`)];
   }
+  // The module says whether it already holds a secret key (connected before, by the merchant).
+  if (!r.output.some((l) => /Paste the secret key/.test(l))) return [ok("Public key → the LIKYLY module, already connected")];
   return [
     ok("Public key → the LIKYLY module"),
     warn(`Last step, in the back office: ${where}, paste your secret key (sk_...) and click Connect. The module sends your catalog and shows the blocks.`, KEYS_URL),
