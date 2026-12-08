@@ -502,7 +502,7 @@ def seed_catalog(client_id: int) -> None:
             "type": "product", "handle": handle_of(title), "url": f"https://{SHOPIFY_SHOP}/products/{handle_of(title)}",
             "category": category, "categories": [category], "vendor": brand, "tags": ["shorts" if pid in _SHORT else "chaussures", category],
             "price": price, "currency": CURRENCY, "in_stock": True, "group_id": handle_of(title),
-            "image": f"{SHORTS_IMAGE_BASE}/{pid}.svg" if pid in _SHORT else f"{IMAGE_BASE}/{pid}.jpg",
+            "image": f"{SHORTS_IMAGE_BASE if pid in _SHORT else IMAGE_BASE}/{pid}.jpg",
         })
         for pid, title, category, brand, price, description in PRODUCTS + SHORTS
     ]
