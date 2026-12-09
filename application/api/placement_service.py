@@ -1,8 +1,10 @@
 """Business logic behind the /placements* routes - mirrors data_source_service.py's split:
 routes in placements.py stay thin, this module decides what create/preview/recommend mean.
 """
+import logging
 import os
 import sys
+import threading
 from datetime import timedelta
 from typing import Any, Optional
 
@@ -15,7 +17,10 @@ import db  # noqa: E402
 
 import placement_engine as engine  # noqa: E402
 import rec_cache  # noqa: E402
+import shared_store  # noqa: E402
 from placement_filters import apply_filters, apply_variant_rules, group_of  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 
 class NotFoundError(Exception):
@@ -323,11 +328,48 @@ def _session_has_history(client_id: int, product_type: str, context: dict[str, A
     return bool(session) and bool(db.get_recent_viewed_work_ids_for_session(client_id, product_type, session, limit=1))
 
 
+# How many recommendations this process computes at once before it protects itself: beyond, a
+# call that is not in a cache gets the answer shared by anonymous visitors, or the block's last
+# good one (rec_cache.get_stale), instead of queueing behind the others - during a launch, a
+# signed-in shopper sees the product's neighbours for a while rather than a slow page. The
+# computation is pure Python (one core at a time): more in parallel only waits longer.
+MAX_CONCURRENT_COMPUTE = int(os.environ.get("LIKYLY_MAX_CONCURRENT_COMPUTE", "6"))
+_computing = 0
+_computing_lock = threading.Lock()
+
+
+def _enter_compute() -> bool:
+    """Count one more computation; False (not counted) when the limit is reached."""
+    global _computing
+    with _computing_lock:
+        if _computing >= MAX_CONCURRENT_COMPUTE:
+            return False
+        _computing += 1
+        return True
+
+
+def _leave_compute() -> None:
+    global _computing
+    with _computing_lock:
+        _computing -= 1
+
+
+def _fallback_answer(client_id: int, placement: dict[str, Any], slug: str, context_dict: dict[str, Any], limit: int):
+    """An answer that costs nothing: the one anonymous visitors share for this spot, else the
+    block's last good answer. None when there is neither. Not this visitor's own: a product they
+    already bought is not taken out (exclude_purchased_items) - the price of a page that does
+    not wait while the load lasts."""
+    shared = rec_cache.key(client_id, {**placement, "slug": slug}, context_dict, limit)
+    return rec_cache.get(shared) or rec_cache.get_stale(shared)
+
+
 def run_recommend(client_id: int, slug: str, context, limit: Optional[int]) -> tuple[dict[str, Any], engine.PlacementResult, list[dict], dict[str, Any], str]:
     """Returns (placement, engine_result, filtered_presented_items, context_dict, cache) - the
     route layer does the attribution/finalize step (it needs app.py's _finalize_recommendation,
-    which placement_service.py can't import without a circular dependency). `cache` is "HIT",
-    "MISS" or "BYPASS" (a signed-in visitor: see rec_cache.py)."""
+    which placement_service.py can't import without a circular dependency). `cache`:
+    "HIT" (from a cache), "MISS" (computed, now shared by anonymous visitors), "BYPASS"
+    (computed for this visitor: signed in, or a session followed - see rec_cache.py) or
+    "DEGRADED" (overloaded or failing: the shared or the last good answer, see _fallback_answer)."""
     placement = db.get_placement(client_id, slug)
     if placement is None or not placement["enabled"]:
         raise NotFoundError(f"No placement '{slug}' for this account")
@@ -345,17 +387,73 @@ def run_recommend(client_id: int, slug: str, context, limit: Optional[int]) -> t
     # products gets what her session points to: that answer is hers, never the shared one.
     if cacheable and not context_dict.get("current_item_id") and _session_has_history(client_id, placement["product_type"], context_dict):
         cacheable = False
-    cache_key = rec_cache.key(client_id, {**placement, "slug": slug}, context_dict, effective_limit) if cacheable else None
+    # Not shared: this visitor's own, kept a minute and dropped by their next event (Redis only).
+    personal = not cacheable and rec_cache.visitor(context_dict) is not None and shared_store.enabled()
+    cache_key = rec_cache.key(client_id, {**placement, "slug": slug}, context_dict, effective_limit, personal=not cacheable) if (cacheable or personal) else None
     if cache_key is not None:
         cached = rec_cache.get(cache_key)
         if cached is not None:
             result, presented = cached
             return placement, result, [dict(item) for item in presented], context_dict, "HIT"
 
-    result, presented = _rank_and_fill(client_id, placement, context_dict, effective_limit, blend_session=blend_session)
-    if cache_key is not None and result.strategy_used in rec_cache.CACHEABLE_STRATEGIES:
-        rec_cache.put(cache_key, (result, [dict(item) for item in presented]))
+    if not _enter_compute():
+        fallback = _fallback_answer(client_id, placement, slug, context_dict, effective_limit)
+        if fallback is None and not cacheable:
+            # Nothing cheaper yet: compute this spot's shared answer rather than this visitor's
+            # own - kept an hour, it is what the next visitors of this product get while the load lasts.
+            fallback = _compute_shared(client_id, placement, slug, context_dict, effective_limit)
+        if fallback is not None:
+            result, presented = fallback
+            return placement, result, [dict(item) for item in presented], context_dict, "DEGRADED"
+        _enter_compute_anyway()
+    try:
+        result, presented = _rank_and_fill(client_id, placement, context_dict, effective_limit, blend_session=blend_session)
+    except (NotFoundError, ValidationError):
+        raise
+    except Exception:
+        fallback = _fallback_answer(client_id, placement, slug, context_dict, effective_limit)
+        if fallback is None:
+            raise
+        logger.exception("Recommendation failed for client %s placement %s: served the fallback answer", client_id, slug)
+        result, presented = fallback
+        return placement, result, [dict(item) for item in presented], context_dict, "DEGRADED"
+    finally:
+        _leave_compute()
+
+    snapshot = (result, [dict(item) for item in presented])
+    if cacheable and result.strategy_used in rec_cache.CACHEABLE_STRATEGIES:
+        rec_cache.put(cache_key, snapshot)
+        rec_cache.put_stale(cache_key, snapshot)
+    elif personal:
+        rec_cache.put(cache_key, snapshot, ttl=rec_cache.PERSONAL_TTL_SECONDS, local=False)
     return placement, result, presented, context_dict, ("MISS" if cacheable else "BYPASS")
+
+
+def _compute_shared(client_id: int, placement: dict[str, Any], slug: str, context_dict: dict[str, Any], limit: int):
+    """The answer anonymous visitors share for this spot (identity left out), computed, counted
+    and cached as theirs. None if computing it fails."""
+    shared_context = {k: v for k, v in context_dict.items() if k not in rec_cache.IDENTITY_KEYS}
+    _enter_compute_anyway()
+    try:
+        result, presented = _rank_and_fill(client_id, placement, shared_context, limit, blend_session=False)
+    except Exception:
+        logger.exception("Shared recommendation failed for client %s placement %s", client_id, slug)
+        return None
+    finally:
+        _leave_compute()
+    snapshot = (result, [dict(item) for item in presented])
+    if result.strategy_used in rec_cache.CACHEABLE_STRATEGIES:
+        shared = rec_cache.key(client_id, {**placement, "slug": slug}, context_dict, limit)
+        rec_cache.put(shared, snapshot)
+        rec_cache.put_stale(shared, snapshot)
+    return snapshot
+
+
+def _enter_compute_anyway() -> None:
+    """Nothing cheaper to serve: compute all the same, counted."""
+    global _computing
+    with _computing_lock:
+        _computing += 1
 
 
 # ---------------------------------------------------------------------------

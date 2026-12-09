@@ -74,6 +74,7 @@ the pgvector integration above.
 - **Model files** - `/srv/model/client_<id>/<catalogue>/v<version>.npz` on the model volume, one file per trained version; Postgres (`model_versions`) says which one is served.
 - **MLflow** - experiment tracking for model training runs. In production every run is recorded in a SQLite file on the model volume (`/srv/model/mlflow/`, model copies under `artifacts/client_<id>/<catalogue>/`), with no MLflow server running; `scripts/mlflow-ui.sh` opens the UI on http://localhost:5000 through an SSH tunnel, for as long as it runs.
 - **Supabase** - authentication for self-service client provisioning.
+- **Redis** - shared by the API's processes (`application/utils/shared_store.py`): recommendation answers (an hour when anonymous, a minute for a signed-in visitor, dropped by their next event), each block's last good answer for when the API is overloaded or failing (`X-Likyly-Cache: DEGRADED`), anonymous visitors' recently viewed products, and the recommendation traces written to PostgreSQL in batches. Optional: without `REDIS_URL`, or while Redis is down, the API keeps in-process caches and writes directly.
 - **Pinecone** - legacy vector index, frozen, kept working for existing integrations only.
 - **Prometheus / Sentry** - metrics and error tracking.
 

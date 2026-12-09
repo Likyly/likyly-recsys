@@ -147,8 +147,12 @@ knows (`application/api/rec_cache.py`):
 - **Server side.** For a visitor with no `user_id`, the answer for one product depends only on
   the catalog and the placement: it is kept for an hour per (placement, product, limit, other
   context) and shared by every anonymous visitor. The `X-Likyly-Cache` response header says
-  `HIT`, `MISS` or `BYPASS` (signed-in visitor, or a Pro session mix: see below). Each call still
-  gets its own `recommendation_id`, so attribution is unchanged.
+  `HIT`, `MISS`, `BYPASS` (signed-in visitor, or a Pro session mix: see below) or `DEGRADED`
+  (see "Under load"). Each call still gets its own `recommendation_id`, so attribution is
+  unchanged.
+- **A signed-in visitor's own answer** (and a Pro session mix) is kept a minute in Redis, under a
+  key of their own: the same visitor asking again with nothing new (a reload, the back button)
+  gets it at once. Their next event (a view, an add to cart, a purchase) and a new model drop it.
 - **It empties itself** when the catalog changes (every item write - API, import, sync, push -
   goes through `ingestion.py`) or the placement is edited or deleted.
 - **By hand**: `npx @likyly/wizard cache clear [placement]` in a terminal (the project's developer
@@ -161,8 +165,27 @@ knows (`application/api/rec_cache.py`):
   so the page shows its fallback at once (`PausedError`). Option `cache` on the client
   (`{ ttlSeconds, pauseSeconds, storage }` or `false`); `likyly.clearRecommendationCache()`.
 
-The server cache is in process memory: right for the single API process the Dockerfile runs;
-several workers or replicas would need a shared store (Redis).
+The server cache lives in Redis (`REDIS_URL`, `application/utils/shared_store.py`), shared by every
+process of the API; without Redis, or while it is down, the API falls back to a cache in its own
+memory (anonymous answers only).
+
+### Under load
+
+A merchant's launch or flash sale sends many visitors at once. When this process is already
+computing `LIKYLY_MAX_CONCURRENT_COMPUTE` recommendations (6 by default), or when computing one
+fails, a call not in a cache gets, instead of waiting or an error, with `X-Likyly-Cache: DEGRADED`:
+
+1. the answer anonymous visitors share for this spot (a signed-in shopper sees the product's
+   neighbours rather than their own selection for a while);
+2. else the block's last good answer (kept a day in Redis);
+3. else the shared answer, computed and kept an hour for the next visitors of this product.
+
+A degraded answer does not take out what this visitor already bought. The stores protect
+themselves too: the modules (WordPress, PrestaShop, Magento) wait 2 seconds at most and show the
+shop's own products otherwise; the JS SDK stops calling for 30 seconds after a failure.
+
+The trace of each recommendation served is pushed to Redis and written to PostgreSQL in batches
+every second (`application/utils/rec_log_queue.py`), not one INSERT per call.
 
 ### Pro: anonymous recommendations that follow the visit
 

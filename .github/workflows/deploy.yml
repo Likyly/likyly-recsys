@@ -77,7 +77,7 @@ jobs:
           docker run --rm --network host \
             -e TEST_DATABASE_URL=postgresql://test:test@localhost:5432/likyly_test \
             -w /srv "$IMAGE:${{ github.sha }}" \
-            sh -c "pip install --quiet pytest==9.1.1 mypy==2.3.1 \
+            sh -c "pip install --quiet pytest==9.1.1 mypy==2.3.1 fakeredis==2.26.2 \
               && mypy application/api/ids.py application/api/observability.py application/api/schemas.py \
                       application/api/ingestion.py application/api/recommender.py application/utils/migrate.py \
               && pytest -q"
@@ -186,6 +186,10 @@ jobs:
           # this droplet); scripts/mlflow-ui.sh opens the UI on demand through an SSH tunnel.
           MLFLOW_TRACKING_URI=sqlite:////srv/model/mlflow/mlflow.db
           MLFLOW_ARTIFACT_ROOT=/srv/model/mlflow/artifacts
+          # Redis next to the API (recsys-redis below, shared_store.py): recommendation answers,
+          # visitors' recently viewed products, traces waiting for PostgreSQL. Empty = no Redis,
+          # in-process caches and direct writes as before.
+          REDIS_URL=redis://recsys-redis:6379/0
           ENV
 
       - name: Pull and restart recsys-api (remote)
@@ -220,8 +224,24 @@ jobs:
               volumes:
                 - ./application/api/.env:/srv/application/api/.env:ro
                 - recsys_model_data:/srv/model
-              networks: [web, audit]
+              networks: [web, audit, cache]
+              depends_on: [recsys-redis]
               restart: unless-stopped
+            # Shared by the API's processes (application/utils/shared_store.py). On a network of its
+            # own with recsys-api only, never published. Capped for this 2 GB droplet: when full it
+            # evicts the oldest cached answers (every one has a TTL), never the recommendation
+            # traces waiting for PostgreSQL (no TTL) - volatile-lru. The append-only file keeps
+            # those traces through a restart; no snapshots.
+            recsys-redis:
+              image: redis:7-alpine
+              container_name: recsys-redis
+              command: ["redis-server", "--maxmemory", "96mb", "--maxmemory-policy", "volatile-lru",
+                        "--appendonly", "yes", "--appendfsync", "everysec", "--save", ""]
+              volumes:
+                - recsys_redis_data:/data
+              networks: [cache]
+              restart: unless-stopped
+              mem_limit: 160m
             # The free audit's browser (renderer/server.py). On a network of its own, shared with
             # recsys-api only; its pages reach public websites and nothing else (egress proxy).
             # Hard caps so a heavy page can't hurt the rest of this 2 GB droplet: no swap, 1.5 of 2 CPUs,
@@ -247,22 +267,26 @@ jobs:
               external: true
             audit:
               name: recsys-audit
+            cache:
+              name: recsys-cache
           volumes:
             recsys_model_data:
               name: licenses_recsys_model_data
               external: true
+            recsys_redis_data:
+              name: recsys_redis_data
           COMPOSE
           # Room for the new image first: images no container uses go before the pull (the
           # running ones stay). Pulling next to every old image once filled the disk.
           docker image prune -af || true
           df -h /
-          docker compose pull recsys-api audit-renderer
+          docker compose pull recsys-api audit-renderer recsys-redis
           # One-time migration: the running container still belongs to the old "licenses"
           # compose project and holds the recsys-api name. No-op afterwards.
           if [ "$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' recsys-api 2>/dev/null)" = "licenses" ]; then
             docker rm -f recsys-api
           fi
-          docker compose up -d recsys-api audit-renderer
+          docker compose up -d recsys-redis recsys-api audit-renderer
           docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}"
 
           # Best effort: another prune already running must not mark a good deploy as failed.

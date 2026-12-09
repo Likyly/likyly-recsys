@@ -22,7 +22,7 @@ if _utils_dir not in sys.path:
 
 
 from db import (  # noqa: E402
-    ADD_TO_CART, DEFAULT_EVENT_TIER, DEFAULT_EVENT_TYPES, DEFAULT_ITEM_SORT, EVENT_TYPE_ALIASES, PURCHASE, last_clicks_for, list_catalogs_for_client, utcnow, KIND_ITEM, KIND_USER, count_products_for_client,
+    ADD_TO_CART, DEFAULT_EVENT_TIER, DEFAULT_EVENT_TYPES, DEFAULT_ITEM_SORT, EVENT_TYPE_ALIASES, PURCHASE, VIEW, last_clicks_for, list_catalogs_for_client, utcnow, KIND_ITEM, KIND_USER, count_products_for_client,
     delete_product_profile, delete_user_data, fetch_products, fetch_user_rows,
     get_client_event_type_weights, get_client_plan, get_plan_limits, insert_interactions,
     list_catalog_names, catalogs_named_by_setup, plan_limit_message, product_guard_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
@@ -30,6 +30,8 @@ from db import (  # noqa: E402
 )
 from ids import numeric_alias  # noqa: E402
 import rec_cache  # noqa: E402
+import session_history  # noqa: E402
+import shared_store  # noqa: E402
 from schemas import Event, ItemUpsert, UserUpsert  # noqa: E402
 
 
@@ -490,6 +492,30 @@ def _attribute_to_last_click(client_id: int, product_type: str, rows: list[dict[
         row["properties"] = {**(row["properties"] or {}), "attribution": "click"}
 
 
+# A view older than this is history (an import), not the visit going on: not added to the
+# recently viewed list kept in Redis.
+_LIVE_VIEW_SECONDS = session_history.TTL_SECONDS
+
+
+def _after_events(client_id: int, product_type: str, events: list[tuple[str, Event]], rows: list[dict[str, Any]]) -> None:
+    """What the visitors just did reaches what Redis keeps for them (shared_store.py): their
+    personal recommendations are computed again, and the products they viewed join their
+    session's recently viewed list. Nothing without Redis."""
+    if not shared_store.enabled():
+        return
+    visitors = {f"u:{event.user_id}" for _, event in events if event.user_id}
+    visitors |= {f"s:{event.session_id}" for _, event in events if event.session_id}
+    rec_cache.bump_visitors(client_id, visitors)
+    now = time.time()
+    views = [
+        (row["session_id"], row["work_id"])
+        for row in sorted(rows, key=lambda r: r["occurred_at"].timestamp() if r.get("occurred_at") else now)
+        if row["event_type"] == VIEW and row.get("session_id")
+        and (row.get("occurred_at") is None or now - row["occurred_at"].timestamp() < _LIVE_VIEW_SECONDS)
+    ]
+    session_history.add_views(client_id, product_type, views)
+
+
 def record_events(client_id: int, product_type: str, events: list[tuple[str, Event]], via: str = SERVER, visitor: Optional[str] = None) -> EventOutcome:
     """The one path every event takes - purchase/view routes, the generic route, the batch
     route, the CSV import. Resolves public ids to internal ones (creating the mapping for an
@@ -530,5 +556,6 @@ def record_events(client_id: int, product_type: str, events: list[tuple[str, Eve
     ]
     _attribute_to_last_click(client_id, product_type, rows)
     accepted = insert_interactions(rows)
+    _after_events(client_id, product_type, events, rows)
     carries_signal = accepted > 0 and any(weights.get(event_type, 0) > 0 for event_type, _ in events)
     return EventOutcome(accepted, len(events) - accepted, carries_signal)

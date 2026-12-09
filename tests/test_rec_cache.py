@@ -37,7 +37,7 @@ def test_second_anonymous_visitor_is_served_from_cache(http, seeded):
     assert call(http, seeded, {**ANON, "current_item_id": "SKU-ADIDAS-007"}).headers["X-Likyly-Cache"] == "MISS"
 
 
-def test_signed_in_visitor_is_never_cached(http, seeded):
+def test_signed_in_visitor_is_never_cached_without_redis(http, seeded):
     create_pdp_placement(http, seeded, signals={"required": ["current_item_id"], "optional": ["session_id", "user_id"]})
     for _ in range(2):
         assert call(http, seeded, {**ANON, "user_id": "user_42"}).headers["X-Likyly-Cache"] == "BYPASS"

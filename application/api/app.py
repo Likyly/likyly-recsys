@@ -145,6 +145,8 @@ import user_tokens
 import placement_service
 import retention
 import demo_showroom
+import db
+import rec_log_queue
 import data_source_service
 
 
@@ -2745,7 +2747,7 @@ def _store_recommendation_safe(**fields) -> None:
     to fail - the recommendation call itself. A failure is logged and sent to Sentry; the
     only consequence is that events later carrying this recommendation_id can't be attributed."""
     try:
-        store_recommendation(**fields)
+        rec_log_queue.enqueue(fields, store_recommendation)
     except Exception as error:
         sentry_sdk.capture_exception(error)
         log_event("recommendation_trace_failed", level=logging.ERROR, recommendation_id=fields.get("recommendation_id"), error=str(error))
@@ -3362,6 +3364,8 @@ if __name__ == "__main__":
     # Visitor data older than 13 months goes, once a day (retention.py). Here and not at
     # import: the tests import this module and must not purge on their own.
     retention.start_daily_purge()
+    # The recommendation traces waiting in Redis, written in batches (rec_log_queue.py).
+    rec_log_queue.start(db.store_recommendations)
     # The prospects' demo workspace's made-up traffic, only with LIKYLY_DEMO_SHOWROOM=on (demo_showroom.py).
     demo_showroom.start_hourly_refresh()
     uvicorn.run(app, host='0.0.0.0', port=6061)

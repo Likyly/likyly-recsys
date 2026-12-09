@@ -1,5 +1,6 @@
 -r requirements.txt
 pytest==9.1.1
+fakeredis==2.26.2
 ruff==0.16.8
 mypy==2.3.1
 

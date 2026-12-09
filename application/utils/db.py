@@ -20,6 +20,8 @@ import pandas as pd
 from dotenv import load_dotenv
 
 import hot_cache
+import session_history
+import shared_store
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
@@ -1798,8 +1800,12 @@ def get_recent_viewed_work_ids_for_session(
 ) -> list[int]:
     """Same as get_recent_viewed_work_ids, for an anonymous visitor identified only by the
     session_id their view events carried - so a visitor's own tracked browsing feeds their
-    recommendations without the client having to resend the viewed list on every call."""
-    return _recent_viewed_work_ids(client_id, product_type, limit, session_id=session_id)
+    recommendations without the client having to resend the viewed list on every call.
+    Read from Redis when it has the session (session_history.py), else from here."""
+    return session_history.recent(
+        client_id, product_type, session_id, limit,
+        lambda n: _recent_viewed_work_ids(client_id, product_type, n, session_id=session_id),
+    )
 
 
 def _recent_viewed_work_ids(
@@ -2442,6 +2448,19 @@ def store_recommendation(
         session.commit()
 
 
+def store_recommendations(rows: list[dict[str, Any]]) -> None:
+    """Many traces in one statement (rec_log_queue.py), each with its own created_at. A trace
+    already written (a batch tried again) is skipped."""
+    if not rows:
+        return
+    with SessionLocal() as session:
+        session.execute(
+            pg_insert(RecommendationModel).values(rows)
+            .on_conflict_do_nothing(index_elements=[RecommendationModel.recommendation_id])
+        )
+        session.commit()
+
+
 def get_recommendation(client_id: int, recommendation_id: str) -> Optional[dict[str, Any]]:
     with SessionLocal() as session:
         row = session.query(RecommendationModel).filter_by(
@@ -2536,6 +2555,8 @@ def promote_model_version(version_id: int, client_id: int, product_type: str) ->
         ).update({"is_active": False})
         session.query(ModelVersionModel).filter_by(id=version_id).update({"is_active": True})
         session.commit()
+    # The personal answers kept in Redis came from the previous model (rec_cache.py).
+    shared_store.run(lambda c: c.incr(f"{shared_store.PREFIX}gen:m:{client_id}:{product_type}"), None)
 
 
 def update_product_embedding(client_id: int, product_type: str, work_id: int, embedding: list[float]) -> None:
