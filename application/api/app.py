@@ -3196,7 +3196,7 @@ app.add_middleware(
     # Browsers hide every non-safelisted response header from page JS unless it is exposed
     # here - and the legacy array responses deliver their recommendation_id in a header.
     # Content-Disposition: the name of a file the back-office downloads (an audit's PDF, the leads' CSV).
-    expose_headers=["X-Request-ID", "X-Recommendation-Id", "X-Recommendation-Strategy", "X-Total-Count", "Content-Disposition"],
+    expose_headers=["X-Request-ID", "X-Recommendation-Id", "X-Recommendation-Strategy", "X-Total-Count", "Content-Disposition", "Retry-After"],
 )
 
 # Prometheus metrics: request count and latency, labeled by the route *template* (e.g.
