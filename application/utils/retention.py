@@ -16,7 +16,10 @@ What goes, once older than RETENTION_MONTHS (every workspace, every catalog):
   * `recommendations`: the trace of each recommendation served, by `created_at`;
   * signed-in customers that nothing recent refers to: their `id_map` row (the shop's own
     customer id) and their `users` profile, once the mapping is that old and no event of
-    theirs is left.
+    theirs is left;
+  * `site_audits`: the audits run on www.likyly.com/audit (address tested, report, the email
+    left for the full report, the follow-up), once the last contact - the audit, the email
+    left, the report or the follow-up sent - is that old.
 
 Catalog items, placements, models and accounts are not visitor data and are not touched; a
 trained model only holds dense vectors, and the next retraining reads what is left.
@@ -84,6 +87,10 @@ _EXPIRED_USERS = f"""
 """
 
 
+# The last contact with whoever ran the audit: GREATEST skips the NULLs (no email, no follow-up).
+_EXPIRED_AUDITS = f"GREATEST(created_at, email_submitted_at, emailed_at, followup_at) < {cutoff_sql()}"
+
+
 def count_expired() -> dict[str, int]:
     """What a purge would remove right now - for --dry-run and the back-office."""
     with engine.connect() as conn:
@@ -98,7 +105,8 @@ def count_expired() -> dict[str, int]:
                       WHERE i.client_id = m.client_id AND i.product_type = m.product_type
                         AND i.user_id = m.internal_id AND i.occurred_at >= {cutoff_sql()})
         """), {"kind_user": KIND_USER}).scalar_one()
-    return {"interactions": interactions, "recommendations": recommendations, "users": users}
+        audits = conn.execute(text(f"SELECT count(*) FROM site_audits WHERE {_EXPIRED_AUDITS}")).scalar_one()
+    return {"interactions": interactions, "recommendations": recommendations, "users": users, "audits": audits}
 
 
 def purge_expired_data() -> dict[str, int]:
@@ -122,12 +130,16 @@ def purge_expired_data() -> dict[str, int]:
              WHERE m.kind = :kind_user AND m.client_id = e.client_id
                AND m.product_type = e.product_type AND m.internal_id = e.internal_id
         """), {"kind_user": KIND_USER}).rowcount or 0
-    return {"interactions": interactions, "recommendations": recommendations, "users": users}
+    audits = _delete_in_batches(f"""
+        DELETE FROM site_audits WHERE id IN (
+            SELECT id FROM site_audits WHERE {_EXPIRED_AUDITS} LIMIT :batch)
+    """)
+    return {"interactions": interactions, "recommendations": recommendations, "users": users, "audits": audits}
 
 
 # --- Runs, as the back-office sees them ----------------------------------------------------------
 
-_RUN_COLUMNS = "id, trigger, triggered_by, status, started_at, finished_at, interactions, recommendations, users, error"
+_RUN_COLUMNS = "id, trigger, triggered_by, status, started_at, finished_at, interactions, recommendations, users, audits, error"
 
 
 def _run_row(row) -> dict[str, Any]:
@@ -169,11 +181,11 @@ def execute_run(run_id: int) -> dict[str, Any]:
         except Exception as exc:
             logger.exception("retention purge failed")
             _report(exc)
-            counts, status, error = {"interactions": None, "recommendations": None, "users": None}, "failed", type(exc).__name__
+            counts, status, error = {"interactions": None, "recommendations": None, "users": None, "audits": None}, "failed", type(exc).__name__
         with engine.begin() as conn:
             row = conn.execute(text(
                 "UPDATE retention_runs SET status = :status, finished_at = now(), interactions = :interactions, "
-                f"recommendations = :recommendations, users = :users, error = :error WHERE id = :id RETURNING {_RUN_COLUMNS}"
+                f"recommendations = :recommendations, users = :users, audits = :audits, error = :error WHERE id = :id RETURNING {_RUN_COLUMNS}"
             ), {"status": status, "error": error, "id": run_id, **counts}).one()
         logger.info("retention purge %s (%s months): %s", status, RETENTION_MONTHS, counts)
         return _run_row(row)
@@ -253,7 +265,7 @@ def start_daily_purge() -> threading.Thread:
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description=f"Delete visitor data older than {RETENTION_MONTHS} months.")
+    parser = argparse.ArgumentParser(description=f"Delete visitor data and site audits older than {RETENTION_MONTHS} months.")
     parser.add_argument("--dry-run", action="store_true", help="only count what would be deleted")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)

@@ -7224,6 +7224,11 @@
       },
       "RetentionCounts": {
         "properties": {
+          "audits": {
+            "description": "Site audits (www.likyly.com/audit) whose last contact is older than the retention period",
+            "title": "Audits",
+            "type": "integer"
+          },
           "interactions": {
             "description": "Events older than the retention period",
             "title": "Interactions",
@@ -7243,13 +7248,25 @@
         "required": [
           "interactions",
           "recommendations",
-          "users"
+          "users",
+          "audits"
         ],
         "title": "RetentionCounts",
         "type": "object"
       },
       "RetentionRun": {
         "properties": {
+          "audits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audits"
+          },
           "error": {
             "anyOf": [
               {

@@ -904,6 +904,7 @@ class RetentionCounts(BaseModel):
     interactions: int = Field(..., description="Events older than the retention period")
     recommendations: int = Field(..., description="Recommendation traces older than the retention period")
     users: int = Field(..., description="Signed-in customers with nothing left within the retention period")
+    audits: int = Field(..., description="Site audits (www.likyly.com/audit) whose last contact is older than the retention period")
 
 
 class RetentionRun(BaseModel):
@@ -916,6 +917,7 @@ class RetentionRun(BaseModel):
     interactions: Optional[int] = None
     recommendations: Optional[int] = None
     users: Optional[int] = None
+    audits: Optional[int] = None
     error: Optional[str] = None
 
 

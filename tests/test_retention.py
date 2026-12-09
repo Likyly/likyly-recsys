@@ -1,4 +1,6 @@
 """Retention: visitor data older than 13 months is purged (retention.py), the rest stays."""
+from typing import Optional
+
 from sqlalchemy import text
 
 from conftest import Q
@@ -44,8 +46,8 @@ def test_purges_what_is_older_than_13_months_and_keeps_the_rest(http, seeded, ot
     _sql(f"UPDATE recommendations SET created_at = {OLD} WHERE client_id = :c AND session_id = 's_old'", c=seeded.client_id)
     _sql(f"UPDATE id_map SET created_at = {OLD} WHERE client_id = :c AND kind = 'user' AND external_id IN ('gone', 'back')", c=seeded.client_id)
 
-    assert retention.count_expired() == {"interactions": 4, "recommendations": 1, "users": 1}
-    assert retention.purge_expired_data() == {"interactions": 4, "recommendations": 1, "users": 1}
+    assert retention.count_expired() == {"interactions": 4, "recommendations": 1, "users": 1, "audits": 0}
+    assert retention.purge_expired_data() == {"interactions": 4, "recommendations": 1, "users": 1, "audits": 0}
 
     assert _events(seeded) == [("s_recent", "view")]
     assert _events(other_tenant) == []
@@ -56,7 +58,31 @@ def test_purges_what_is_older_than_13_months_and_keeps_the_rest(http, seeded, ot
     assert [row[0] for row in sessions] == ["s_recent"]
 
     # Nothing left to do: a second run deletes nothing.
-    assert retention.purge_expired_data() == {"interactions": 0, "recommendations": 0, "users": 0}
+    assert retention.purge_expired_data() == {"interactions": 0, "recommendations": 0, "users": 0, "audits": 0}
+
+
+def _audit(created: str, email: bool = False, followed_up: Optional[str] = None) -> str:
+    row = db.create_site_audit("https://boutique.example/", "boutique.example", 40, {"host": "boutique.example"}, "ip-test")
+    if email:
+        db.set_site_audit_email(row["token"], "lead@boutique.example")
+    _sql(f"UPDATE site_audits SET created_at = {created}, email_submitted_at = CASE WHEN email IS NULL THEN NULL ELSE {created} END, "
+         "emailed_at = NULL WHERE token = :t", t=row["token"])
+    if followed_up:
+        _sql(f"UPDATE site_audits SET followup_status = 'sent', followup_at = {followed_up} WHERE token = :t", t=row["token"])
+    return row["token"]
+
+
+def test_site_audits_go_13_months_after_the_last_contact():
+    old = _audit(OLD, email=True)
+    old_anonymous = _audit(OLD)
+    followed_up_lately = _audit(OLD, email=True, followed_up=RECENT)
+    recent = _audit(RECENT, email=True)
+
+    assert retention.count_expired()["audits"] == 2
+    assert retention.purge_expired_data()["audits"] == 2
+    assert db.get_site_audit(old) is None and db.get_site_audit(old_anonymous) is None
+    assert db.get_site_audit(followed_up_lately) is not None and db.get_site_audit(recent) is not None
+    assert retention.run_now()["audits"] == 0
 
 
 def test_deletes_in_batches(http, seeded, monkeypatch):

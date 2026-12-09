@@ -617,8 +617,7 @@ def report_body(row: dict[str, Any]) -> str:
         parts.append(_p(e(note), f"font-size:13px;color:{C['muted']};"))
     step = r.get("next_step") or {}
     parts.append(f'<h2 style="margin:24px 0 12px;font:700 19px/1.3 Sora, {FONT};color:{C["ink"]};">{t("Et maintenant ?", "What now?")}</h2>')
-    parts.append(_p(f'<strong>{e(step.get("title"))}</strong>. {e(step.get("text"))} '
-                    + t("Gratuit jusqu'à 50 commandes par mois, tout le catalogue, sans carte bancaire.", "Free up to 50 orders a month, your whole catalog, no credit card.")))
+    parts.append(_p(f'<strong>{e(step.get("title"))}</strong>. {e(step.get("text"))}'))
     parts.append(_button(step.get("cta") or t("Découvrir LIKYLY", "Discover LIKYLY"), site_link(step.get("href") or "/")))
     anchor = f'<a href="{e(link)}" style="color:{C["blue"]};word-break:break-all;">{e(link)}</a>'
     parts.append(_p(t(f"Votre rapport reste consultable en ligne jusqu'au {until_label(row)} : {anchor}. Une question ? Répondez simplement à cet email.",

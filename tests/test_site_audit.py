@@ -367,6 +367,7 @@ def test_teaser_then_full_report_and_email(http, audits):
     assert f"/audit/r/{token}" in html_part and "Auto-recommandation" in html_part
     assert "<img src=x" not in html_part and "Sac &lt;img src=x onerror=alert(1)&gt;" in html_part
     assert "{{" not in html_part
+    assert "gratuit" not in html_part.lower() and "free" not in html_part.lower()
     assert lead["To"] == "contact@likyly.com" and lead["Reply-To"] == "camille@boutique.example"
 
     again = http.get(f"/audits/{token}").json()

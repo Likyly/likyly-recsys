@@ -790,6 +790,7 @@ class RetentionRunModel(Base):
     interactions = Column(Integer, nullable=True)
     recommendations = Column(Integer, nullable=True)
     users = Column(Integer, nullable=True)
+    audits = Column(Integer, nullable=True)  # site audits (www.likyly.com/audit) - migration 0018
     error = Column(String, nullable=True)
 
     __table_args__ = (Index("ix_retention_runs_started_at", "started_at"),)
