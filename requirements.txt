@@ -17,8 +17,12 @@ click==8.5.1
 cloudpickle==3.1.2
 cryptography==50.0.2
 databricks-sdk==0.163.0
+defusedxml==0.7.1
 fastapi==0.162.2
 filelock==4.2.4
+fonttools==4.69.1
+# The audit's PDF report (application/api/audit_pdf.py); needs fonttools and defusedxml above.
+fpdf2==2.9.0
 frozenlist==1.8.0
 fsspec==2026.9.0
 gitdb==4.0.12

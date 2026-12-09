@@ -661,10 +661,21 @@ class SiteAuditModel(Base):
     email_submitted_at = Column(DateTime(timezone=True), nullable=True)
     emailed_at = Column(DateTime(timezone=True), nullable=True)
     email_error = Column(String, nullable=True)
+    # The account signed in on likyly.com when the audit ran (None for a visitor) - migration 0017.
+    run_by_email = Column(String, nullable=True)
+    run_by_admin = Column(Boolean, nullable=False, default=False, server_default="false")
+    # The follow-up email 48 hours after the full report (application/api/audit_followup.py):
+    # "sent" | "skipped_catalog" (the address already has a catalog on LIKYLY) | "skipped" | "failed".
+    followup_status = Column(String, nullable=True)
+    followup_at = Column(DateTime(timezone=True), nullable=True)
+    followup_error = Column(String, nullable=True)
 
     __table_args__ = (
         Index("ix_site_audits_ip", "ip_hash", "created_at"),
         Index("ix_site_audits_email", "email"),
+        Index("ix_site_audits_created", "created_at"),
+        Index("ix_site_audits_followup_due", "email_submitted_at",
+              postgresql_where=text("email IS NOT NULL AND followup_status IS NULL")),
     )
 
 
@@ -2864,15 +2875,114 @@ def _site_audit_row(row: "SiteAuditModel") -> dict:
         "id": row.id, "token": row.token, "url": row.url, "host": row.host, "score": row.score, "result": row.result,
         "created_at": row.created_at, "email": row.email, "email_submitted_at": row.email_submitted_at,
         "emailed_at": row.emailed_at, "email_error": row.email_error,
+        "run_by_email": row.run_by_email, "run_by_admin": bool(row.run_by_admin),
+        "followup_status": row.followup_status, "followup_at": row.followup_at, "followup_error": row.followup_error,
     }
 
 
-def create_site_audit(url: str, host: Optional[str], score: Optional[int], result: dict, ip_hash: Optional[str]) -> dict:
+def create_site_audit(url: str, host: Optional[str], score: Optional[int], result: dict, ip_hash: Optional[str],
+                      run_by_email: Optional[str] = None, run_by_admin: bool = False) -> dict:
     with SessionLocal() as session:
-        row = SiteAuditModel(token=secrets.token_urlsafe(18), url=url[:2000], host=(host or "")[:255] or None, score=score, result=result, ip_hash=ip_hash)
+        row = SiteAuditModel(token=secrets.token_urlsafe(18), url=url[:2000], host=(host or "")[:255] or None, score=score, result=result, ip_hash=ip_hash,
+                             run_by_email=(run_by_email or "")[:320] or None, run_by_admin=run_by_admin)
         session.add(row)
         session.commit()
         return _site_audit_row(row)
+
+
+def list_site_audits(search: Optional[str] = None, with_email: bool = False, hide_admin: bool = False,
+                     limit: int = 100, offset: int = 0) -> tuple[list[dict], int]:
+    """The back-office's list, newest first, without each report's body (`result`): the rows and the
+    total that matches. `search` looks in the address, the site and the emails."""
+    with SessionLocal() as session:
+        query = session.query(SiteAuditModel)
+        if search:
+            like = f"%{search.strip()[:200]}%"
+            query = query.filter(or_(SiteAuditModel.url.ilike(like), SiteAuditModel.host.ilike(like),
+                                     SiteAuditModel.email.ilike(like), SiteAuditModel.run_by_email.ilike(like)))
+        if with_email:
+            query = query.filter(SiteAuditModel.email.isnot(None))
+        if hide_admin:
+            query = query.filter(SiteAuditModel.run_by_admin.is_(False))
+        total = query.count()
+        rows = query.order_by(SiteAuditModel.created_at.desc(), SiteAuditModel.id.desc()).offset(offset).limit(limit).all()
+        return [_site_audit_row(row) for row in rows], total
+
+
+def site_audit_stats(since: datetime) -> dict:
+    """Counts for the back-office's header: audits, distinct sites, emails left, follow-ups sent."""
+    with SessionLocal() as session:
+        base = session.query(SiteAuditModel).filter(SiteAuditModel.run_by_admin.is_(False))
+        recent = base.filter(SiteAuditModel.created_at >= since)
+        return {
+            "audits": base.count(),
+            "audits_30d": recent.count(),
+            "sites": base.with_entities(func.count(func.distinct(SiteAuditModel.host))).scalar() or 0,
+            "emails": base.with_entities(func.count(func.distinct(func.lower(SiteAuditModel.email)))).filter(SiteAuditModel.email.isnot(None)).scalar() or 0,
+            "emails_30d": recent.filter(SiteAuditModel.email.isnot(None)).count(),
+            "followups_sent": base.filter(SiteAuditModel.followup_status == "sent").count(),
+            "average_score": base.with_entities(func.avg(SiteAuditModel.score)).scalar(),
+        }
+
+
+def site_audit_leads() -> list[dict]:
+    """One line per email address that asked for a full report: its latest audit first."""
+    with SessionLocal() as session:
+        rows = (session.query(SiteAuditModel).filter(SiteAuditModel.email.isnot(None), SiteAuditModel.run_by_admin.is_(False))
+                .order_by(SiteAuditModel.email_submitted_at.desc().nullslast(), SiteAuditModel.id.desc()).all())
+    leads: dict[str, dict] = {}
+    for row in rows:
+        key = row.email.strip().lower()
+        lead = leads.get(key)
+        if lead is None:
+            leads[key] = {"email": row.email.strip(), "audits": 1, "hosts": [row.host] if row.host else [],
+                          "last_score": row.score, "last_url": row.url, "last_at": row.email_submitted_at or row.created_at,
+                          "language": "en" if (row.result or {}).get("language") == "en" else "fr",
+                          "followup_status": row.followup_status, "followup_at": row.followup_at}
+        else:
+            lead["audits"] += 1
+            if row.host and row.host not in lead["hosts"]:
+                lead["hosts"].append(row.host)
+            if lead["followup_status"] is None and row.followup_status:
+                lead["followup_status"], lead["followup_at"] = row.followup_status, row.followup_at
+    return list(leads.values())
+
+
+def due_site_audit_followups(before: datetime, after: datetime) -> list[dict]:
+    """Audits whose full report was asked for between `after` and `before` and that have no
+    follow-up outcome yet - oldest first."""
+    with SessionLocal() as session:
+        rows = (session.query(SiteAuditModel)
+                .filter(SiteAuditModel.email.isnot(None), SiteAuditModel.followup_status.is_(None),
+                        SiteAuditModel.email_submitted_at <= before, SiteAuditModel.email_submitted_at >= after)
+                .order_by(SiteAuditModel.email_submitted_at).all())
+        return [_site_audit_row(row) for row in rows]
+
+
+def site_audit_followup_sent_to(email: str) -> bool:
+    """Whether this address already got a follow-up, from any audit: one per address, ever."""
+    with SessionLocal() as session:
+        return session.query(SiteAuditModel).filter(func.lower(SiteAuditModel.email) == email.strip().lower(),
+                                                    SiteAuditModel.followup_status == "sent").count() > 0
+
+
+def mark_site_audit_followup(token: str, status: str, error: Optional[str] = None) -> None:
+    with SessionLocal() as session:
+        session.query(SiteAuditModel).filter_by(token=token).update(
+            {"followup_status": status, "followup_at": utcnow(), "followup_error": (error or "")[:500] or None})
+        session.commit()
+
+
+def workspaces_for_email(email: str) -> list[dict]:
+    """The workspaces of the account(s) behind an address (clients.contact_email follows the account's
+    email), each with its number of catalog items - for the audit's follow-up."""
+    with SessionLocal() as session:
+        rows = session.execute(text("""
+            SELECT c.id, (SELECT COUNT(*) FROM products p WHERE p.client_id = c.id) AS item_count,
+                   (SELECT COUNT(*) FROM data_sources d WHERE d.client_id = c.id) AS data_source_count
+            FROM clients c WHERE lower(c.contact_email) = :email
+        """), {"email": email.strip().lower()}).mappings().all()
+        return [dict(r) for r in rows]
 
 
 def get_site_audit(token: str) -> Optional[dict]:

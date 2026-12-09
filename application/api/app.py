@@ -137,6 +137,10 @@ from alerts import deleted_account_message, new_account_message, send_team_alert
 from welcome import send_welcome
 from placements import router as placements_router
 from site_audits import client_ip, router as site_audits_router
+import site_audits
+import audit_followup
+import audit_pdf
+import db as audit_db
 # The console routes below share the window clamping and usage numbers with /analytics/*.
 from analytics import router as analytics_router, resolve_analytics_window as _resolve_analytics_window, usage_summary as _usage_summary
 from scoped_auth import require_scope
@@ -742,6 +746,16 @@ app.include_router(data_sources_router)
 app.include_router(placements_router)
 app.include_router(analytics_router)
 app.include_router(site_audits_router)
+
+
+def _audit_caller(authorization: Optional[str]) -> Optional[dict]:
+    """Who runs an audit while signed in on likyly.com (site_audits.signed_in_caller): the account's
+    email and whether it is an admin - the same checks as every account route."""
+    payload = _verified_session(authorization)
+    return {"email": payload.get("email"), "is_admin": bool((payload.get("app_metadata") or {}).get("is_admin"))}
+
+
+site_audits.caller_identity = _audit_caller
 
 
 def _errors(*codes: int) -> dict:
@@ -1916,6 +1930,73 @@ async def admin_integrations(admin_user_id: str = Depends(get_current_admin_user
     last seen."""
     return admin_queries.list_integrations()
 
+# --- The audit of www.likyly.com/audit, in the back-office (site_audits.py, audit_pdf.py, audit_followup.py).
+# Off the public schema like the audit itself.
+
+@app.get("/admin/audits", tags=["admin"], include_in_schema=False)
+async def admin_audits(
+    search: Optional[str] = Query(None, max_length=200), with_email: bool = False, hide_admin: bool = False,
+    limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
+    admin_user_id: str = Depends(get_current_admin_user_id),
+):
+    """Every audit run, newest first: the address, the score, the email left for the full report,
+    who ran it when signed in, the follow-up's outcome - and the counts for the page's header."""
+    rows, total = await run_in_threadpool(audit_db.list_site_audits, search, with_email, hide_admin, limit, offset)
+    stats = await run_in_threadpool(audit_db.site_audit_stats, utcnow() - timedelta(days=30))
+    return {"items": [site_audits.admin_row(row) for row in rows], "total": total, "stats": stats,
+            "followup_after_hours": int(audit_followup.FOLLOWUP_AFTER.total_seconds() // 3600)}
+
+
+@app.get("/admin/audits/leads.csv", tags=["admin"], include_in_schema=False)
+async def admin_audit_leads(admin_user_id: str = Depends(get_current_admin_user_id)):
+    """One line per address that asked for a full report (audits run by an admin left out)."""
+    import csv
+    import io
+    leads = await run_in_threadpool(audit_db.site_audit_leads)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["email", "sites", "audits", "last_score", "last_url", "last_at", "language", "followup", "followup_at"])
+    for lead in leads:
+        writer.writerow([lead["email"], " ".join(lead["hosts"]), lead["audits"], "" if lead["last_score"] is None else lead["last_score"],
+                         lead["last_url"], lead["last_at"].isoformat() if lead["last_at"] else "", lead["language"],
+                         lead["followup_status"] or "", lead["followup_at"].isoformat() if lead["followup_at"] else ""])
+    log_event("admin_audit_leads_exported", admin_user_id=admin_user_id, leads=len(leads))
+    return Response(content="\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="likyly-audit-leads-{date.today():%Y-%m-%d}.csv"'})
+
+
+@app.post("/admin/audits/followups/run", tags=["admin"], include_in_schema=False)
+async def admin_audit_followups_run(admin_user_id: str = Depends(get_current_admin_user_id)):
+    """Sends the follow-ups that are due now, without waiting for the hourly check: counts by outcome."""
+    counts = await run_in_threadpool(audit_followup.run_due)
+    log_event("admin_audit_followups_run", admin_user_id=admin_user_id, **{k: v for k, v in counts.items()})
+    return {"counts": counts}
+
+
+def _admin_audit_or_404(token: str) -> dict:
+    row = audit_db.get_site_audit(token[:64])
+    if row is None:
+        raise HTTPException(status_code=404, detail="Audit not found")
+    return row
+
+
+@app.get("/admin/audits/{token}", tags=["admin"], include_in_schema=False)
+async def admin_audit(token: str, admin_user_id: str = Depends(get_current_admin_user_id)):
+    """The full report of one audit - with or without an email, however old."""
+    row = await run_in_threadpool(_admin_audit_or_404, token)
+    return site_audits.admin_report(row)
+
+
+@app.get("/admin/audits/{token}/pdf", tags=["admin"], include_in_schema=False)
+async def admin_audit_pdf(token: str, admin_user_id: str = Depends(get_current_admin_user_id)):
+    """The report as a PDF: logo, "Confidentiel" on every page, in the language it was made in."""
+    row = await run_in_threadpool(_admin_audit_or_404, token)
+    pdf = await run_in_threadpool(audit_pdf.build_pdf, row)
+    log_event("admin_audit_pdf", admin_user_id=admin_user_id, host=row.get("host"))
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{audit_pdf.pdf_filename(row)}"', "Cache-Control": "no-store"})
+
+
 @app.get("/admin/upgrade-requests", tags=["admin"], response_model=List[AdminUpgradeRequest], summary="Pro plan requests", responses=_errors(401, 403))
 async def admin_upgrade_requests(admin_user_id: str = Depends(get_current_admin_user_id)):
     """Every request for the Pro plan, newest first, with the form's answers and whether the team
@@ -3051,6 +3132,7 @@ _READ_ONLY_EXEMPT = (
     ("PUT", re.compile(r"^/clients/me/oauth-grants/[^/]+$")),  # connecting an assistant, in read-only too
     ("POST", re.compile(r"^/placements/[^/]+/preview$")),
     ("POST", re.compile(r"^/data-sources/[^/]+/(test|preview|field-mapping/dry-run)$")),
+    ("POST", re.compile(r"^/audits$")),  # the audit of likyly.com/audit touches no workspace
 )
 _READ_ONLY_TTL_SECONDS = 60
 _read_only_users: tuple[float, frozenset[str]] = (0.0, frozenset())
@@ -3113,7 +3195,8 @@ app.add_middleware(
     allow_headers=["*"],
     # Browsers hide every non-safelisted response header from page JS unless it is exposed
     # here - and the legacy array responses deliver their recommendation_id in a header.
-    expose_headers=["X-Request-ID", "X-Recommendation-Id", "X-Recommendation-Strategy", "X-Total-Count"],
+    # Content-Disposition: the name of a file the back-office downloads (an audit's PDF, the leads' CSV).
+    expose_headers=["X-Request-ID", "X-Recommendation-Id", "X-Recommendation-Strategy", "X-Total-Count", "Content-Disposition"],
 )
 
 # Prometheus metrics: request count and latency, labeled by the route *template* (e.g.
@@ -3368,4 +3451,6 @@ if __name__ == "__main__":
     rec_log_queue.start(db.store_recommendations)
     # The prospects' demo workspace's made-up traffic, only with LIKYLY_DEMO_SHOWROOM=on (demo_showroom.py).
     demo_showroom.start_hourly_refresh()
+    # The audit's follow-up email, 48 hours after a full report was asked for (audit_followup.py).
+    audit_followup.start_hourly_followups()
     uvicorn.run(app, host='0.0.0.0', port=6061)

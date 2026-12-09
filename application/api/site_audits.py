@@ -44,7 +44,7 @@ from datetime import timedelta
 from email.message import EmailMessage
 from email.utils import formataddr
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
@@ -87,6 +87,26 @@ READS_PER_HOUR = 60
 MISSES_PER_HOUR = 10
 EMAIL_RE = re.compile(r"^[^@\s<>()\[\],;:\"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
 TEMPLATES = Path(__file__).resolve().parent / "email_templates"
+
+# Who runs an audit while signed in on likyly.com: {"email", "is_admin"} from the request's
+# Authorization header, None for a visitor (or a session that doesn't check out). Set by app.py,
+# which holds the Supabase session checks - never decides anything but the back-office's "run by"
+# column and an admin's freedom from the per-visitor limits.
+def _no_caller(authorization: Optional[str]) -> Optional[dict]:
+    return None
+
+
+caller_identity: Callable[[Optional[str]], Optional[dict]] = _no_caller
+
+
+def signed_in_caller(request: Request) -> Optional[dict]:
+    authorization = request.headers.get("authorization")
+    if not authorization:
+        return None
+    try:
+        return caller_identity(authorization)
+    except Exception:  # noqa: BLE001 - an expired or foreign token: the audit runs as a visitor's
+        return None
 
 
 def site_url() -> str:
@@ -251,6 +271,34 @@ def public_report(row: dict[str, Any], full: bool) -> dict[str, Any]:
     }
 
 
+def admin_report(row: dict[str, Any]) -> dict[str, Any]:
+    """The back-office's view of one audit: the full report, whatever the visitor unlocked and however
+    old, plus who ran it, the email left and the follow-up's outcome."""
+    return {
+        **public_report(row, full=True),
+        "email": row.get("email"), "email_submitted_at": row.get("email_submitted_at"),
+        "emailed_at": row.get("emailed_at"), "email_error": row.get("email_error"),
+        "run_by_email": row.get("run_by_email"), "run_by_admin": bool(row.get("run_by_admin")),
+        "followup_status": row.get("followup_status"), "followup_at": row.get("followup_at"),
+        "followup_error": row.get("followup_error"),
+    }
+
+
+def admin_row(row: dict[str, Any]) -> dict[str, Any]:
+    """One line of the back-office's list: no report body, the fields to sort leads by."""
+    result = row.get("result") or {}
+    return {
+        "token": row["token"], "created_at": row["created_at"], "url": row["url"], "host": row.get("host"),
+        "score": row.get("score"), "grade": result.get("grade"), "language": report_language(row),
+        "cms": (result.get("cms") or {}).get("label"), "page_type": (result.get("page_type") or {}).get("label"),
+        "source": result.get("source"), "partial": bool(result.get("partial")),
+        "email": row.get("email"), "email_submitted_at": row.get("email_submitted_at"), "emailed_at": row.get("emailed_at"),
+        "email_error": row.get("email_error"), "run_by_email": row.get("run_by_email"), "run_by_admin": bool(row.get("run_by_admin")),
+        "followup_status": row.get("followup_status"), "followup_at": row.get("followup_at"), "followup_error": row.get("followup_error"),
+        "report_url": report_link(row),
+    }
+
+
 def report_language(row: dict[str, Any]) -> str:
     """The language the report was made in (reports from before English existed: French)."""
     return "en" if (row.get("result") or {}).get("language") == "en" else "fr"
@@ -312,12 +360,15 @@ def _run(url: str, provided: Optional[site_audit.Page] = None, source: str = "ro
             browser.close()
 
 
-def _work(job: audit_jobs.AuditJob, url: str, provided: Optional[site_audit.Page], source: str, lang: str = "fr") -> None:
-    """The audit, in its own thread: the report (stored) or the reason it failed, on the job - in `lang`."""
+def _work(job: audit_jobs.AuditJob, url: str, provided: Optional[site_audit.Page], source: str, lang: str = "fr",
+          caller: Optional[dict] = None) -> None:
+    """The audit, in its own thread: the report (stored) or the reason it failed, on the job - in `lang`.
+    `caller`: the account signed in on likyly.com that ran it, if any (signed_in_caller)."""
     with site_audit.language(lang):
         try:
             result = _run(url, provided, source, job)
-            row = db.create_site_audit(result["url"], result.get("host"), result.get("score"), result, job.visitor)
+            row = db.create_site_audit(result["url"], result.get("host"), result.get("score"), result, job.visitor,
+                                       run_by_email=(caller or {}).get("email"), run_by_admin=bool((caller or {}).get("is_admin")))
             log_event("site_audit_run", host=result.get("host"), cms=result["cms"]["id"], page_type=result["page_type"]["id"], score=result["score"])
             job.done(jsonable_encoder(public_report(row, full=False)))
         except site_audit.AuditError as error:
@@ -348,11 +399,14 @@ async def create_audit(payload: AuditCreate, request: Request):
     visitor = ip_hash(request)
     lang = request_language(request)
     now = db.utcnow()
+    caller = await asyncio.to_thread(signed_in_caller, request)  # may ask Supabase about two-step verification
+    admin = bool(caller and caller.get("is_admin"))
     running = jobs.running_for(visitor)
-    if running >= JOBS_PER_VISITOR:
+    if running >= JOBS_PER_VISITOR and not admin:
         raise HTTPException(status_code=429, detail=pick(request, fr="Un audit est déjà en cours depuis votre connexion : attendez son résultat avant d'en lancer un autre.",
                                                          en="An audit is already running from your connection: wait for its result before starting another one."))
-    if db.count_site_audits_since(visitor, now - timedelta(hours=1)) + running >= AUDITS_PER_HOUR or db.count_site_audits_since(visitor, now - timedelta(days=1)) + running >= AUDITS_PER_DAY:
+    if not admin and (db.count_site_audits_since(visitor, now - timedelta(hours=1)) + running >= AUDITS_PER_HOUR
+                      or db.count_site_audits_since(visitor, now - timedelta(days=1)) + running >= AUDITS_PER_DAY):
         raise HTTPException(status_code=429, detail=pick(request, fr="Vous avez lancé beaucoup d'audits : réessayez dans une heure.",
                                                          en="You have run a lot of audits: try again in an hour."))
     await verify_captcha(payload.captcha_token, request)
@@ -374,7 +428,7 @@ async def create_audit(payload: AuditCreate, request: Request):
         except site_audit.AuditError as error:
             return audit_failed(error)
     job = audit_jobs.AuditJob(visitor)
-    jobs.start(job, lambda: _work(job, url, provided, source, lang))
+    jobs.start(job, lambda: _work(job, url, provided, source, lang, caller))
     end = time.monotonic() + SYNC_WAIT_SECONDS
     while not job.finished and time.monotonic() < end:
         await asyncio.sleep(0.05)
