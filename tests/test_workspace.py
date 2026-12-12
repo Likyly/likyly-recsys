@@ -307,7 +307,7 @@ class TestIndexItems:
     def test_a_catalog_is_created_named_and_renamed_its_identifier_never_changes(self, http, workspace):
         created = http.post("/clients/me/indexes", headers=workspace["auth"], json={"label": "Chaussures de running"})
         assert created.status_code == 201, created.text
-        assert created.json() == {"name": "chaussures-de-running", "label": "Chaussures de running", "product_count": 0, "data_source_count": 0}
+        assert created.json() == {"name": "chaussures-de-running", "label": "Chaussures de running", "product_count": 0, "data_source_count": 0, "last_updated_at": None}
         assert http.post("/clients/me/indexes", headers=workspace["auth"], json={"label": "Autre", "name": "chaussures-de-running"}).status_code == 409
 
         renamed = http.patch("/clients/me/indexes/chaussures-de-running", headers=workspace["auth"], json={"label": "Running"})

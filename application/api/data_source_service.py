@@ -302,8 +302,24 @@ def run_sync_job(client_id: int, data_source_id: int, mode: str, run_id: int) ->
 
 
 def list_syncs(client_id: int, data_source_id: int, limit: int = 20) -> list[dict[str, Any]]:
+    """The latest runs, each with the breakdown of its change log (`changes`: added, updated,
+    removed, rejected) - null for a run from before the log existed."""
     _require(client_id, data_source_id)
-    return db.list_sync_runs(data_source_id, limit)
+    runs = db.list_sync_runs(data_source_id, limit)
+    counts = db.sync_change_counts(data_source_id, [r["id"] for r in runs])
+    for run in runs:
+        logged = counts.get(run["id"])
+        run["changes"] = {k: logged.get(k, 0) for k in ("added", "updated", "removed", "rejected")} if logged else None
+    return runs
+
+
+def list_sync_changes(client_id: int, data_source_id: int, run_id: int) -> list[dict[str, Any]]:
+    """One run's change log: each product it added, updated (with the fields that changed),
+    removed or rejected - at most db.SYNC_CHANGES_PER_RUN, kept db.SYNC_CHANGES_KEEP_DAYS days."""
+    _require(client_id, data_source_id)
+    if db.get_sync_run(data_source_id, run_id) is None:
+        raise NotFoundError(f"No sync run {run_id} for data source {data_source_id}")
+    return db.list_sync_changes(data_source_id, run_id)
 
 
 def get_catalog_stats(client_id: int, data_source_id: int) -> dict[str, Any]:
@@ -339,8 +355,9 @@ def handle_push(data_source_id: int, raw_secret: str, items: list[dict[str, Any]
     field_mapping = row.get("field_mapping") or {}
     run_id = db.start_sync_run(data_source_id, "push")["id"]
 
-    from ingestion import upsert_items_batch, delete_items  # local import: application/api sibling
+    from ingestion import build_item_properties, upsert_items_batch, delete_items  # local import: application/api sibling
     from sync_engine import _content_hash, _to_import_entry
+    import sync_changes
 
     upserted = failed = 0
     errors: list[dict[str, Any]] = []
@@ -355,14 +372,25 @@ def handle_push(data_source_id: int, raw_secret: str, items: list[dict[str, Any]
             failed += 1
             errors.append({"stage": "normalize", "message": str(error)})
 
+    # What the catalog held before this push: the run's change log compares with it.
+    before = db.catalog_items_by_external_ids(client_id, row["product_type"], [e.item_id for e in to_upsert] + list(deleted_ids))
+    changes: list[dict[str, Any]] = []
     if to_upsert:
         outcome = upsert_items_batch(client_id, row["product_type"], to_upsert)
         upserted += outcome.succeeded
         failed += len(outcome.errors)
         errors.extend({"stage": "upsert", **e} for e in outcome.errors)
+        refused = {e.get("id") for e in outcome.errors}
+        changes += sync_changes.upsert_changes(before, (
+            (e.item_id, e.title, e.description, build_item_properties(e)) for e in to_upsert if e.item_id not in refused
+        ))
+        changes += sync_changes.rejected_changes(outcome.errors, {e.item_id: e.title for e in to_upsert})
     if deleted_ids:
         delete_items(client_id, row["product_type"], deleted_ids)
         db.delete_data_source_item_hashes(data_source_id, deleted_ids)
+        changes += sync_changes.removed_changes(before, deleted_ids)
+    if changes:
+        db.record_sync_changes(data_source_id, run_id, changes)
 
     if hashes:
         db.upsert_data_source_item_hashes(data_source_id, run_id, hashes)

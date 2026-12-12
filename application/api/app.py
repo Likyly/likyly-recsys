@@ -70,7 +70,7 @@ from schemas import (
     DataSource, PlanLimits, Placement, PlacementUpdate, PlacementHealthOut, TrackingRequirementsOut,
     AnalyticsSummaryOut, AnalyticsDetailOut, PurchaseTrackingOut,
     UpgradeRequestCreate, UpgradeRequestReceived,
-    SyncRun, SyncTriggerRequest, DataSourceUpdate, PushSecretIssued,
+    SyncRun, SyncChange, SiteConnectionStatus, SyncTriggerRequest, DataSourceUpdate, PushSecretIssued,
 )
 
 
@@ -85,6 +85,7 @@ from exploreData import *
 from modelData import *
 import crypto  # data source credentials: EncryptionNotConfigured is answered as a 503 below
 from db import (
+    get_last_item_write_at, list_client_sites, list_client_integrations, record_client_site,
     init_db,
     get_client_and_scope_by_api_key, ensure_client_id, DEMO_CLIENT_ID, PURCHASE, VIEW,
     list_model_versions, count_interactions_since,
@@ -952,7 +953,10 @@ def _catalog_rows(client_id: int, only: Optional[str] = None) -> list[dict]:
         sources_per_index[source["product_type"]] = sources_per_index.get(source["product_type"], 0) + 1
     labels = catalog_labels(client_id)
     return [
-        {"name": name, "label": labels.get(name), "product_count": count_products_in_catalog(client_id, name), "data_source_count": sources_per_index.get(name, 0)}
+        {
+            "name": name, "label": labels.get(name), "product_count": count_products_in_catalog(client_id, name),
+            "data_source_count": sources_per_index.get(name, 0), "last_updated_at": get_last_item_write_at(client_id, name),
+        }
         for name in list_catalog_names(client_id) if only is None or name == only
     ]
 
@@ -1406,6 +1410,30 @@ async def list_my_data_source_syncs(data_source_id: int, limit: int = Query(20, 
         return data_source_service.list_syncs(client_id, data_source_id, limit)
     except data_source_service.NotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error))
+
+@app.get("/clients/me/data-sources/{data_source_id}/syncs/{run_id}/changes", tags=["selfServiceClient"], response_model=List[SyncChange], summary="What a sync changed", responses=_errors(401, 404, 422))
+async def list_my_sync_changes(data_source_id: int, run_id: int, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """The change log of one sync run: each product it added, updated (with the fields that
+    changed), removed or rejected (with why). Unchanged products leave no entry. At most 500
+    entries per run (its counts stay exact), kept 90 days; empty for a run from before the log
+    existed (2026-12-12)."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    try:
+        return data_source_service.list_sync_changes(client_id, data_source_id, run_id)
+    except data_source_service.NotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+
+@app.get("/clients/me/site-connection", tags=["selfServiceClient"], response_model=SiteConnectionStatus, summary="Sites and tools calling LIKYLY", responses=_errors(401, 404))
+async def get_my_site_connection(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """Is the site connected? The sites seen calling LIKYLY with this workspace's keys (the
+    Origin of browser calls: scheme, host and port only) and the SDKs, plugins and tools seen
+    calling it (their User-Agent), each with when it was first and last seen - recorded at most
+    every 10 minutes."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    return {
+        "sites": [{**s, "development": _is_development_origin(s["origin"])} for s in list_client_sites(client_id)],
+        "integrations": list_client_integrations(client_id),
+    }
 
 # The default event types' labels (db.DEFAULT_EVENT_TYPES, stored in French) in English.
 DEFAULT_EVENT_TYPE_LABELS_EN = {
@@ -3238,17 +3266,69 @@ _INTEGRATION_DEBOUNCE_SECONDS = 600.0
 _integration_tasks: set = set()
 
 
+def _client_id_for_any_key(api_key: str) -> Optional[int]:
+    resolved = get_client_and_scope_by_api_key(api_key)
+    if resolved:
+        return resolved[0]
+    developer = _developer_key_client(api_key)
+    return developer[0] if developer else None
+
+
 def _record_integration_for_key(api_key: str, ident: dict) -> None:
     try:
-        resolved = get_client_and_scope_by_api_key(api_key)
-        client_id = resolved[0] if resolved else None
-        if client_id is None:
-            developer = _developer_key_client(api_key)
-            client_id = developer[0] if developer else None
+        client_id = _client_id_for_any_key(api_key)
         if client_id is not None:
             admin_queries.record_integration(client_id, ident["agent"], ident["version"], ident["platform"], ident["user_agent"])
     except Exception as error:  # noqa: BLE001 - monitoring only
         log_event("integration_record_failed", error=type(error).__name__)
+
+
+# The sites that call LIKYLY (client_sites): the Origin of a browser call, scheme://host[:port]
+# only. Pages of likyly.com itself (the console's previews, the docs) are not the customer's site.
+_ORIGIN_PATTERN = re.compile(r"^https?://[a-z0-9.-]+(:[0-9]{1,5})?$")
+_DEVELOPMENT_HOST = re.compile(
+    r"^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)$"
+    r"|\.(localhost|local|test|internal)$|ngrok|\.trycloudflare\.com$|\.loca\.lt$"
+)
+
+
+def site_origin(header: Optional[str]) -> Optional[str]:
+    origin = (header or "").strip().lower().rstrip("/")
+    if not _ORIGIN_PATTERN.match(origin) or len(origin) > 255:
+        return None
+    host = origin.split("://", 1)[1].split(":", 1)[0]
+    if host == "likyly.com" or host.endswith(".likyly.com"):
+        return None
+    return origin
+
+
+def _is_development_origin(origin: str) -> bool:
+    host = origin.split("://", 1)[-1].split(":", 1)[0]
+    return bool(_DEVELOPMENT_HOST.search(host))
+
+
+def _record_site_for_key(api_key: str, origin: str) -> None:
+    try:
+        client_id = _client_id_for_any_key(api_key)
+        if client_id is not None:
+            record_client_site(client_id, origin)
+    except Exception as error:  # noqa: BLE001 - monitoring only
+        log_event("site_record_failed", error=type(error).__name__)
+
+
+def _debounced(marker: tuple, now: float) -> bool:
+    """True once per marker every _INTEGRATION_DEBOUNCE_SECONDS."""
+    last = _INTEGRATION_SEEN.get(marker)
+    if last is not None and now - last <= _INTEGRATION_DEBOUNCE_SECONDS:
+        return False
+    _INTEGRATION_SEEN[marker] = now
+    return True
+
+
+def _in_background(fn, *args) -> None:
+    task = asyncio.create_task(run_in_threadpool(fn, *args))
+    _integration_tasks.add(task)
+    task.add_done_callback(_integration_tasks.discard)
 
 
 @app.middleware("http")
@@ -3256,17 +3336,15 @@ async def record_integration_middleware(request: Request, call_next):
     response = await call_next(request)
     api_key = request.headers.get("x-api-key")
     if api_key and response.status_code < 400:
+        key_marker = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+        now = time.monotonic()
         ident = admin_queries.parse_client_agent(request.headers.get("x-likyly-client")) \
             or admin_queries.parse_client_agent(request.headers.get("user-agent"))
-        if ident:
-            marker = (hashlib.sha256(api_key.encode()).hexdigest()[:16], ident["agent"], ident["version"] or "")
-            now = time.monotonic()
-            last = _INTEGRATION_SEEN.get(marker)
-            if last is None or now - last > _INTEGRATION_DEBOUNCE_SECONDS:
-                _INTEGRATION_SEEN[marker] = now
-                task = asyncio.create_task(run_in_threadpool(_record_integration_for_key, api_key, ident))
-                _integration_tasks.add(task)
-                task.add_done_callback(_integration_tasks.discard)
+        if ident and _debounced((key_marker, ident["agent"], ident["version"] or ""), now):
+            _in_background(_record_integration_for_key, api_key, ident)
+        origin = site_origin(request.headers.get("origin"))
+        if origin and _debounced((key_marker, "origin", origin), now):
+            _in_background(_record_site_for_key, api_key, origin)
     return response
 
 

@@ -600,6 +600,28 @@ class CatalogIndex(BaseModel):
     label: Optional[str] = Field(default=None, description="The catalog's name as people read it (\"Chaussures de running\"), set in the console. Null: shown as `name`.")
     product_count: int
     data_source_count: int
+    last_updated_at: Optional[datetime] = Field(default=None, description="When a product of this catalog was last added or changed, whatever wrote it (a connector, a file, the API, the console). Null while it is empty.")
+
+
+class SiteSeen(BaseModel):
+    origin: str = Field(description="Scheme, host and port of a page that called LIKYLY with this workspace's keys.")
+    first_seen_at: datetime
+    last_seen_at: datetime
+    development: bool = Field(description="localhost, a .local / .test host, a tunnel: a developer's copy, not the live site.")
+
+
+class IntegrationSeen(BaseModel):
+    agent: str = Field(description="The SDK, plugin or tool: `typescript`, `php`, `wordpress`, `wizard`, `mcp`...")
+    version: Optional[str] = None
+    platform: Optional[str] = None
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class SiteConnectionStatus(BaseModel):
+    """Which sites and tools call LIKYLY for this workspace - what "Connexion au site" shows."""
+    sites: List[SiteSeen]
+    integrations: List[IntegrationSeen]
 
 
 class CatalogCreate(BaseModel):
@@ -1185,6 +1207,13 @@ class SyncTriggerRequest(BaseModel):
     mode: str = Field(default="incremental", description="'full' or 'incremental'. Falls back to 'full' if the source doesn't support incremental.")
 
 
+class SyncRunChangeCounts(BaseModel):
+    added: int = 0
+    updated: int = 0
+    removed: int = 0
+    rejected: int = 0
+
+
 class SyncRun(BaseModel):
     id: int
     data_source_id: int
@@ -1197,6 +1226,16 @@ class SyncRun(BaseModel):
     items_deleted: int
     items_failed: int
     error_summary: Optional[str] = None
+    changes: Optional[SyncRunChangeCounts] = Field(default=None, description="The breakdown of the run's change log - null for a run from before the log existed (2026-12-12).")
+
+
+class SyncChange(BaseModel):
+    """One product a sync run changed. Unchanged products leave no entry."""
+    external_id: str = Field(description="Your own item id.")
+    title: Optional[str] = None
+    action: str = Field(description="`added`, `updated`, `removed` or `rejected`.")
+    fields: List[str] = Field(default_factory=list, description="`updated`: the fields that changed (`title`, `description`, `price`, `stock`, or a property's own key).")
+    message: Optional[str] = Field(default=None, description="`rejected`: why the catalog refused it.")
 
 
 class CatalogStats(BaseModel):

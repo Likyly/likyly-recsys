@@ -22,7 +22,7 @@ import data_source_service as service  # noqa: E402
 from schemas import (  # noqa: E402
     CatalogStats, ConnectionTestRequest, ConnectionTestResultOut, DataSource, DataSourceCreate, DataSourceCreated,
     DataSourceUpdate, ErrorResponse, FieldMappingDryRunOut, FieldMappingIn, Message,
-    PreviewResultOut, PushPayload, PushSecretIssued, SourceTypeOut, SyncRun, SyncTriggerRequest,
+    PreviewResultOut, PushPayload, PushSecretIssued, SourceTypeOut, SyncChange, SyncRun, SyncTriggerRequest,
 )
 from scoped_auth import any_valid_key, require_scope  # noqa: E402
 
@@ -216,6 +216,16 @@ def list_syncs(data_source_id: int, limit: int = Query(20, ge=1, le=100), client
     """The `get_sync_status` MCP tool - status/metrics of the most recent sync attempts."""
     try:
         return service.list_syncs(client_id, data_source_id, limit)
+    except service.NotFoundError as error:
+        raise _not_found(error)
+
+
+@router.get("/{data_source_id}/syncs/{run_id}/changes", response_model=List[SyncChange], summary="What a sync changed", responses=_errors(401, 403, 404, 422))
+def list_sync_changes(data_source_id: int, run_id: int, client_id: int = Depends(require_scope("sources:read"))):
+    """The change log of one sync run: each product added, updated (with the fields that
+    changed), removed or rejected. At most 500 entries per run, kept 90 days."""
+    try:
+        return service.list_sync_changes(client_id, data_source_id, run_id)
     except service.NotFoundError as error:
         raise _not_found(error)
 

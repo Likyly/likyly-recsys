@@ -27,7 +27,8 @@ import crypto  # noqa: E402
 import db  # noqa: E402
 from connectors import ConnectorError, NotSupported, build_connector, get_source_type  # noqa: E402
 from connectors.base import NormalizedItem  # noqa: E402
-from ingestion import PlanLimitError, delete_items, upsert_items_batch  # noqa: E402
+from ingestion import PlanLimitError, build_item_properties, delete_items, upsert_items_batch  # noqa: E402
+import sync_changes  # noqa: E402
 from schemas import ItemImportEntry  # noqa: E402
 
 
@@ -100,6 +101,13 @@ class SyncEngine:
         # refused (plan limit) or removed from the console is sent again.
         in_catalog = db.catalog_external_item_ids(self.client_id, product_type) if existing_hashes else set()
         pending_hashes: dict[str, str] = {}
+        # The run's change log (db.record_sync_changes): written at the end, whatever the outcome.
+        changes: list[dict[str, Any]] = []
+
+        def log(new: list[dict[str, Any]]) -> None:
+            room = db.SYNC_CHANGES_PER_RUN - len(changes)
+            if room > 0:
+                changes.extend(new[:room])
 
         try:
             if mode == "incremental":
@@ -142,6 +150,10 @@ class SyncEngine:
                         items_failed += 1
                         errors.append({"stage": "map", "id": item.external_id, "message": str(error)})
 
+                # What the catalog held before this page is written: the change log compares with it.
+                before = db.catalog_items_by_external_ids(
+                    self.client_id, product_type, [e.item_id for e in to_upsert] + to_delete,
+                ) if (to_upsert or to_delete) and len(changes) < db.SYNC_CHANGES_PER_RUN else {}
                 if to_upsert:
                     try:
                         outcome = upsert_items_batch(self.client_id, product_type, to_upsert)
@@ -149,17 +161,27 @@ class SyncEngine:
                         items_failed += len(outcome.errors)
                         errors.extend({"stage": "upsert", **e} for e in outcome.errors)
                         refused = [e.get("id") for e in outcome.errors]
+                        rejected = outcome.errors
                     except PlanLimitError as error:
                         items_failed += len(to_upsert)
                         errors.append({"stage": "upsert", "message": str(error)})
                         refused = [e.item_id for e in to_upsert]
+                        rejected = [{"id": e.item_id, "message": str(error)} for e in to_upsert]
                     # A refused item keeps no hash: the next sync sends it again instead of
                     # skipping it as "unchanged" (it never reached the catalog).
                     for external_id in refused:
                         pending_hashes.pop(external_id, None)
+                    if len(changes) < db.SYNC_CHANGES_PER_RUN:
+                        refused_ids = set(refused)
+                        log(sync_changes.upsert_changes(before, (
+                            (e.item_id, e.title, e.description, build_item_properties(e))
+                            for e in to_upsert if e.item_id not in refused_ids
+                        )))
+                        log(sync_changes.rejected_changes(rejected, {e.item_id: e.title for e in to_upsert}))
                 if to_delete:
                     delete_items(self.client_id, product_type, to_delete)
                     items_deleted += len(to_delete)
+                    log(sync_changes.removed_changes(before, to_delete))
 
                 if mode == "incremental":
                     db.update_data_source(self.client_id, source_id, cursor=page.checkpoint)
@@ -170,6 +192,10 @@ class SyncEngine:
             if mode == "full":
                 stale = [external_id for external_id in existing_hashes if external_id not in seen_ids]
                 if stale:
+                    log(sync_changes.removed_changes(
+                        db.catalog_items_by_external_ids(self.client_id, product_type, stale) if len(changes) < db.SYNC_CHANGES_PER_RUN else {},
+                        stale,
+                    ))
                     delete_items(self.client_id, product_type, stale)
                     db.delete_data_source_item_hashes(source_id, stale)
                     items_deleted += len(stale)
@@ -195,4 +221,7 @@ class SyncEngine:
             db.update_data_source(self.client_id, source_id, status="error", last_sync_at=datetime.now(timezone.utc), last_error=str(error))
             if not isinstance(error, ConnectorError):
                 raise
+        finally:
+            if changes:
+                db.record_sync_changes(source_id, run_id, changes)
         return db.get_sync_run(source_id, run_id)

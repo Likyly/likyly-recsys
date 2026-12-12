@@ -738,6 +738,42 @@ class DataSourceSyncRunModel(Base):
     )
 
 
+class DataSourceSyncChangeModel(Base):
+    """The change log of a sync run: one row per product it added, updated (with the fields that
+    changed), removed or rejected - what the console shows under each sync. Unchanged products
+    leave no row. At most SYNC_CHANGES_PER_RUN rows per run (the run's own counts stay exact) and
+    kept SYNC_CHANGES_KEEP_DAYS days. Catalog data only, no personal data. Migration 0019."""
+    __tablename__ = "data_source_sync_changes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(Integer, ForeignKey("data_source_sync_runs.id"), nullable=False)
+    data_source_id = Column(Integer, ForeignKey("data_sources.id"), nullable=False)
+    external_id = Column(String, nullable=False)
+    title = Column(String, nullable=True)
+    action = Column(String(16), nullable=False)  # added | updated | removed | rejected
+    fields = Column(JSONB, nullable=True)  # updated: the fields that changed ("price", "stock"...)
+    message = Column(String, nullable=True)  # rejected: why
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        Index("ix_data_source_sync_changes_run", "run_id"),
+        Index("ix_data_source_sync_changes_source", "data_source_id", "created_at"),
+    )
+
+
+class ClientSiteModel(Base):
+    """The sites that call LIKYLY for a workspace: the Origin of browser calls made with its keys
+    (scheme + host + port, nothing else - no path, no IP, no visitor data), first and last seen.
+    Written at most every 10 minutes per key and origin (app.py's record_integration_middleware),
+    for "Connexion au site". Migration 0019."""
+    __tablename__ = "client_sites"
+
+    client_id = Column(Integer, ForeignKey("clients.id"), primary_key=True)
+    origin = Column(String(255), primary_key=True)
+    first_seen_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class DataSourceItemModel(Base):
     """Sync bookkeeping only - never read by the recommendation/event engine. Lets the sync
     engine (a) skip re-upserting a record whose content hasn't changed since it was last seen
@@ -1553,6 +1589,7 @@ def delete_client(client_id: int) -> bool:
         session.query(PlacementModel).filter_by(client_id=client_id).delete()
         session.query(ClientIntegrationModel).filter_by(client_id=client_id).delete()
         session.query(UpgradeRequestModel).filter_by(client_id=client_id).delete()
+        session.query(ClientSiteModel).filter_by(client_id=client_id).delete()
         source_ids = [
             row.id for row in session.query(DataSourceModel.id).filter_by(client_id=client_id).all()
         ]
@@ -1562,6 +1599,7 @@ def delete_client(client_id: int) -> bool:
                 .filter(DataSourceSyncRunModel.data_source_id.in_(source_ids)).all()
             ]
             session.query(DataSourceItemModel).filter(DataSourceItemModel.data_source_id.in_(source_ids)).delete(synchronize_session=False)
+            session.query(DataSourceSyncChangeModel).filter(DataSourceSyncChangeModel.data_source_id.in_(source_ids)).delete(synchronize_session=False)
             if run_ids:
                 session.query(DataSourceSyncRunModel).filter(DataSourceSyncRunModel.id.in_(run_ids)).delete(synchronize_session=False)
             session.query(DataSourceModel).filter(DataSourceModel.id.in_(source_ids)).delete(synchronize_session=False)
@@ -3059,6 +3097,7 @@ def delete_data_source(client_id: int, data_source_id: int) -> bool:
             return False
         run_ids = [r.id for r in session.query(DataSourceSyncRunModel.id).filter_by(data_source_id=row.id).all()]
         session.query(DataSourceItemModel).filter_by(data_source_id=row.id).delete()
+        session.query(DataSourceSyncChangeModel).filter_by(data_source_id=row.id).delete()
         if run_ids:
             session.query(DataSourceSyncRunModel).filter(DataSourceSyncRunModel.id.in_(run_ids)).delete(synchronize_session=False)
         session.delete(row)
@@ -3173,6 +3212,124 @@ def count_syncs_today(data_source_id: int) -> int:
             # "partial" too: runs recorded before failed-with-nothing-saved got its own status.
             ~(DataSourceSyncRunModel.status.in_(("failed", "partial")) & (func.coalesce(DataSourceSyncRunModel.items_upserted, 0) == 0)),
         ).count()
+
+
+# ---------------------------------------------------------------------------
+# Sync change log - what each run added, updated, removed or rejected (sync_changes.py builds it).
+# ---------------------------------------------------------------------------
+
+SYNC_CHANGES_PER_RUN = 500
+SYNC_CHANGES_KEEP_DAYS = 90
+
+
+def record_sync_changes(data_source_id: int, run_id: int, changes: list[dict]) -> None:
+    """Writes a run's change log (already capped by the caller) and drops this source's entries
+    older than SYNC_CHANGES_KEEP_DAYS. Best effort: a log that can't be written never fails the
+    sync it describes."""
+    try:
+        with SessionLocal() as session:
+            session.add_all(
+                DataSourceSyncChangeModel(
+                    run_id=run_id, data_source_id=data_source_id, external_id=str(c["external_id"])[:255],
+                    title=(c.get("title") or None) and str(c["title"])[:300], action=c["action"],
+                    fields=c.get("fields") or None, message=(c.get("message") or None) and str(c["message"])[:500],
+                )
+                for c in changes[:SYNC_CHANGES_PER_RUN]
+            )
+            session.query(DataSourceSyncChangeModel).filter(
+                DataSourceSyncChangeModel.data_source_id == data_source_id,
+                DataSourceSyncChangeModel.created_at < utcnow() - timedelta(days=SYNC_CHANGES_KEEP_DAYS),
+            ).delete(synchronize_session=False)
+            session.commit()
+    except Exception as error:  # noqa: BLE001 - the log is informative, the sync already happened
+        print(f"Sync change log not written (non-fatal): {error}")
+
+
+def list_sync_changes(data_source_id: int, run_id: int) -> list[dict]:
+    with SessionLocal() as session:
+        rows = (
+            session.query(DataSourceSyncChangeModel)
+            .filter_by(data_source_id=data_source_id, run_id=run_id)
+            .order_by(DataSourceSyncChangeModel.id)
+            .limit(SYNC_CHANGES_PER_RUN)
+            .all()
+        )
+        return [
+            {"external_id": r.external_id, "title": r.title, "action": r.action, "fields": r.fields or [], "message": r.message}
+            for r in rows
+        ]
+
+
+def sync_change_counts(data_source_id: int, run_ids: list[int]) -> dict[int, dict[str, int]]:
+    """{run_id: {"added": n, "updated": n, ...}} for the runs whose log exists - the breakdown
+    of items_upserted the run row itself doesn't keep."""
+    if not run_ids:
+        return {}
+    with SessionLocal() as session:
+        rows = (
+            session.query(DataSourceSyncChangeModel.run_id, DataSourceSyncChangeModel.action, func.count())
+            .filter(DataSourceSyncChangeModel.data_source_id == data_source_id, DataSourceSyncChangeModel.run_id.in_(run_ids))
+            .group_by(DataSourceSyncChangeModel.run_id, DataSourceSyncChangeModel.action)
+            .all()
+        )
+    counts: dict[int, dict[str, int]] = {}
+    for run_id, action, n in rows:
+        counts.setdefault(run_id, {})[action] = n
+    return counts
+
+
+def catalog_items_by_external_ids(client_id: int, product_type: str, external_ids: list[str]) -> dict[str, dict]:
+    """{external_id: {"title", "description", "properties"}} for the ids among these that are in
+    the catalog right now - what a sync compares an item with before writing it."""
+    if not external_ids:
+        return {}
+    found: dict[str, dict] = {}
+    with SessionLocal() as session:
+        for start in range(0, len(external_ids), 1000):
+            rows = session.query(
+                IdMapModel.external_id, ProductModel.title, ProductModel.description, ProductModel.properties,
+            ).join(
+                ProductModel,
+                (ProductModel.client_id == IdMapModel.client_id)
+                & (ProductModel.product_type == IdMapModel.product_type)
+                & (ProductModel.work_id == IdMapModel.internal_id),
+            ).filter(
+                IdMapModel.client_id == client_id, IdMapModel.product_type == product_type, IdMapModel.kind == KIND_ITEM,
+                IdMapModel.external_id.in_(external_ids[start:start + 1000]),
+            ).all()
+            for r in rows:
+                found[r.external_id] = {"title": r.title, "description": r.description, "properties": r.properties or {}}
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Sites seen calling LIKYLY (Origin of browser calls) - see ClientSiteModel.
+# ---------------------------------------------------------------------------
+
+def record_client_site(client_id: int, origin: str) -> None:
+    with SessionLocal() as session:
+        session.execute(
+            pg_insert(ClientSiteModel)
+            .values(client_id=client_id, origin=origin[:255], first_seen_at=utcnow(), last_seen_at=utcnow())
+            .on_conflict_do_update(index_elements=["client_id", "origin"], set_={"last_seen_at": utcnow()})
+        )
+        session.commit()
+
+
+def list_client_sites(client_id: int) -> list[dict]:
+    with SessionLocal() as session:
+        rows = session.query(ClientSiteModel).filter_by(client_id=client_id).order_by(ClientSiteModel.last_seen_at.desc()).all()
+        return [{"origin": r.origin, "first_seen_at": r.first_seen_at, "last_seen_at": r.last_seen_at} for r in rows]
+
+
+def list_client_integrations(client_id: int) -> list[dict]:
+    """The SDKs, plugins and tools this workspace's keys were seen with (client_integrations)."""
+    with SessionLocal() as session:
+        rows = session.query(ClientIntegrationModel).filter_by(client_id=client_id).order_by(ClientIntegrationModel.last_seen_at.desc()).all()
+        return [
+            {"agent": r.agent, "version": r.version, "platform": r.platform, "first_seen_at": r.first_seen_at, "last_seen_at": r.last_seen_at}
+            for r in rows
+        ]
 
 
 # ---------------------------------------------------------------------------

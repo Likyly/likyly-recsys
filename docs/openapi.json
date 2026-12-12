@@ -2293,6 +2293,19 @@
             "description": "The catalog's name as people read it (\"Chaussures de running\"), set in the console. Null: shown as `name`.",
             "title": "Label"
           },
+          "last_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a product of this catalog was last added or changed, whatever wrote it (a connector, a file, the API, the console). Null while it is empty.",
+            "title": "Last Updated At"
+          },
           "name": {
             "description": "The index name - the product_type / data_product_type used everywhere else in this API. Never changes.",
             "title": "Name",
@@ -4490,6 +4503,54 @@
           "errors"
         ],
         "title": "ImportSummary",
+        "type": "object"
+      },
+      "IntegrationSeen": {
+        "properties": {
+          "agent": {
+            "description": "The SDK, plugin or tool: `typescript`, `php`, `wordpress`, `wizard`, `mcp`...",
+            "title": "Agent",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "agent",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "IntegrationSeen",
         "type": "object"
       },
       "Item": {
@@ -7637,6 +7698,31 @@
         "title": "SimilarUserPublic",
         "type": "object"
       },
+      "SiteConnectionStatus": {
+        "description": "Which sites and tools call LIKYLY for this workspace - what \"Connexion au site\" shows.",
+        "properties": {
+          "integrations": {
+            "items": {
+              "$ref": "#/components/schemas/IntegrationSeen"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/SiteSeen"
+            },
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sites",
+          "integrations"
+        ],
+        "title": "SiteConnectionStatus",
+        "type": "object"
+      },
       "SitePublicKey": {
         "properties": {
           "created_at": {
@@ -7794,6 +7880,38 @@
         "title": "SitePublicKeyCreated",
         "type": "object"
       },
+      "SiteSeen": {
+        "properties": {
+          "development": {
+            "description": "localhost, a .local / .test host, a tunnel: a developer's copy, not the live site.",
+            "title": "Development",
+            "type": "boolean"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Scheme, host and port of a page that called LIKYLY with this workspace's keys.",
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "first_seen_at",
+          "last_seen_at",
+          "development"
+        ],
+        "title": "SiteSeen",
+        "type": "object"
+      },
       "SourceTypeOut": {
         "properties": {
           "description": {
@@ -7890,8 +8008,71 @@
         "title": "StrategyPerformance",
         "type": "object"
       },
+      "SyncChange": {
+        "description": "One product a sync run changed. Unchanged products leave no entry.",
+        "properties": {
+          "action": {
+            "description": "`added`, `updated`, `removed` or `rejected`.",
+            "title": "Action",
+            "type": "string"
+          },
+          "external_id": {
+            "description": "Your own item id.",
+            "title": "External Id",
+            "type": "string"
+          },
+          "fields": {
+            "description": "`updated`: the fields that changed (`title`, `description`, `price`, `stock`, or a property's own key).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`rejected`: why the catalog refused it.",
+            "title": "Message"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "external_id",
+          "action"
+        ],
+        "title": "SyncChange",
+        "type": "object"
+      },
       "SyncRun": {
         "properties": {
+          "changes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncRunChangeCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The breakdown of the run's change log - null for a run from before the log existed (2026-12-12)."
+          },
           "data_source_id": {
             "title": "Data Source Id",
             "type": "integer"
@@ -7965,6 +8146,32 @@
           "items_failed"
         ],
         "title": "SyncRun",
+        "type": "object"
+      },
+      "SyncRunChangeCounts": {
+        "properties": {
+          "added": {
+            "default": 0,
+            "title": "Added",
+            "type": "integer"
+          },
+          "rejected": {
+            "default": 0,
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "removed": {
+            "default": 0,
+            "title": "Removed",
+            "type": "integer"
+          },
+          "updated": {
+            "default": 0,
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "title": "SyncRunChangeCounts",
         "type": "object"
       },
       "SyncTriggerRequest": {
@@ -12723,6 +12930,124 @@
         ]
       }
     },
+    "/clients/me/data-sources/{data_source_id}/syncs/{run_id}/changes": {
+      "get": {
+        "description": "The change log of one sync run: each product it added, updated (with the fields that\nchanged), removed or rejected (with why). Unchanged products leave no entry. At most 500\nentries per run (its counts stay exact), kept 90 days; empty for a run from before the log\nexisted (2026-12-12).",
+        "operationId": "list_my_sync_changes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "data_source_id",
+            "required": true,
+            "schema": {
+              "title": "Data Source Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SyncChange"
+                  },
+                  "title": "Response List My Sync Changes",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked `X-API-Key`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The referenced resource does not exist for this account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is malformed - `detail` lists the offending fields."
+          },
+          "429": {
+            "description": "Rate limit exceeded at the API gateway - retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What a sync changed",
+        "tags": [
+          "selfServiceClient"
+        ]
+      }
+    },
     "/clients/me/developer-keys": {
       "get": {
         "description": "Never includes the raw key value - only create_my_developer_key does, once.",
@@ -16971,6 +17296,102 @@
         ]
       }
     },
+    "/clients/me/site-connection": {
+      "get": {
+        "description": "Is the site connected? The sites seen calling LIKYLY with this workspace's keys (the\nOrigin of browser calls: scheme, host and port only) and the SDKs, plugins and tools seen\ncalling it (their User-Agent), each with when it was first and last seen - recorded at most\nevery 10 minutes.",
+        "operationId": "get_my_site_connection",
+        "parameters": [
+          {
+            "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteConnectionStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked `X-API-Key`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The referenced resource does not exist for this account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Rate limit exceeded at the API gateway - retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Sites and tools calling LIKYLY",
+        "tags": [
+          "selfServiceClient"
+        ]
+      }
+    },
     "/clients/me/upgrade-request": {
       "post": {
         "description": "There is no online payment yet: this is how a workspace asks for the Pro plan. The answers are\nstored, then emailed to the team (contact@likyly.com) with the workspace's plan and current\nusage attached - the email goes out in the background, so a mail problem never fails the request.\nA few requests per day per workspace, no more.",
@@ -18683,6 +19104,98 @@
           }
         ],
         "summary": "Recent sync runs",
+        "tags": [
+          "data-sources"
+        ],
+        "x-required-key": "scope:sources:read"
+      }
+    },
+    "/data-sources/{data_source_id}/syncs/{run_id}/changes": {
+      "get": {
+        "description": "The change log of one sync run: each product added, updated (with the fields that\nchanged), removed or rejected. At most 500 entries per run, kept 90 days.",
+        "operationId": "list_sync_changes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "data_source_id",
+            "required": true,
+            "schema": {
+              "title": "Data Source Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SyncChange"
+                  },
+                  "title": "Response List Sync Changes",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid X-API-Key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The key presented doesn't carry the scope this endpoint requires."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such data source for this account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is malformed, or the referenced source type/config is invalid."
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "What a sync changed",
         "tags": [
           "data-sources"
         ],
