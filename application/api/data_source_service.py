@@ -284,7 +284,7 @@ def source_fields(client_id: int, data_source_id: int) -> dict[str, Any]:
     if get_source_type(row["type"]).fixed_sync_mode == "push":
         return {"mapping": mapping, "readable": False, "fields": [], "error": None}
     try:
-        sample = _connector_for(client_id, row).preview(5).sample
+        sample = _connector_for(client_id, row).preview(50).sample  # a rare field may miss from the very first items
     except Exception as error:
         return {"mapping": mapping, "readable": True, "fields": [], "error": str(error)}
     return {"mapping": mapping, "readable": True, "fields": field_paths(sample), "error": None}
