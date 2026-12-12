@@ -7912,6 +7912,67 @@
         "title": "SiteSeen",
         "type": "object"
       },
+      "SourceField": {
+        "properties": {
+          "example": {
+            "description": "Its value in one of the source's first items, shortened.",
+            "title": "Example",
+            "type": "string"
+          },
+          "path": {
+            "description": "What a mapping names, e.g. 'title.fr' or 'variants[0].price'.",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "example"
+        ],
+        "title": "SourceField",
+        "type": "object"
+      },
+      "SourceFieldsOut": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the source couldn't be read, when it couldn't.",
+            "title": "Error"
+          },
+          "fields": {
+            "description": "The fields found in the source's first items.",
+            "items": {
+              "$ref": "#/components/schemas/SourceField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "mapping": {
+            "additionalProperties": true,
+            "description": "The mapping in force, the connector's defaults included.",
+            "title": "Mapping",
+            "type": "object"
+          },
+          "readable": {
+            "description": "False for a push source (webhook, WooCommerce): LIKYLY has nothing to read.",
+            "title": "Readable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mapping",
+          "readable"
+        ],
+        "title": "SourceFieldsOut",
+        "type": "object"
+      },
       "SourceTypeOut": {
         "properties": {
           "description": {
@@ -12584,6 +12645,236 @@
           }
         ],
         "summary": "Update a data source",
+        "tags": [
+          "selfServiceClient"
+        ]
+      }
+    },
+    "/clients/me/data-sources/{data_source_id}/field-mapping": {
+      "put": {
+        "description": "Pro plan (403 on Free). The whole mapping is replaced: the product's own fields (title,\ndescription, price...) and its characteristics (`attributes`, 50 at most). It applies to every\nproduct at the next sync, or the next push. The field that identifies a product can't change\nhere - every product would be created a second time.",
+        "operationId": "save_my_field_mapping",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "data_source_id",
+            "required": true,
+            "schema": {
+              "title": "Data Source Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldMappingIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSource"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked `X-API-Key`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The public key can't do this (secret key required), or a plan limit was reached."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The referenced resource does not exist for this account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is malformed - `detail` lists the offending fields."
+          },
+          "429": {
+            "description": "Rate limit exceeded at the API gateway - retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Choose what LIKYLY reads in the products",
+        "tags": [
+          "selfServiceClient"
+        ]
+      }
+    },
+    "/clients/me/data-sources/{data_source_id}/fields": {
+      "get": {
+        "description": "The mapping in force and, for a source LIKYLY reads, the fields its first items carry right\nnow with an example each - the choices offered by the console's connector settings. The source\nis read on the spot; when it doesn't answer, `fields` is empty and `error` says why.",
+        "operationId": "get_my_data_source_fields",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "data_source_id",
+            "required": true,
+            "schema": {
+              "title": "Data Source Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of this account's workspaces this call is about. Omitted: the primary (oldest) one.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceFieldsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked `X-API-Key`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The referenced resource does not exist for this account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Rate limit exceeded at the API gateway - retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What LIKYLY reads, and can read, in a source",
         "tags": [
           "selfServiceClient"
         ]

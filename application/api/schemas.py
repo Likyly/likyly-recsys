@@ -1203,6 +1203,18 @@ class FieldMappingDryRunOut(BaseModel):
     errors: List[str]
 
 
+class SourceField(BaseModel):
+    path: str = Field(description="What a mapping names, e.g. 'title.fr' or 'variants[0].price'.")
+    example: str = Field(description="Its value in one of the source's first items, shortened.")
+
+
+class SourceFieldsOut(BaseModel):
+    mapping: dict[str, Any] = Field(description="The mapping in force, the connector's defaults included.")
+    readable: bool = Field(description="False for a push source (webhook, WooCommerce): LIKYLY has nothing to read.")
+    fields: List[SourceField] = Field(default_factory=list, description="The fields found in the source's first items.")
+    error: Optional[str] = Field(default=None, description="Why the source couldn't be read, when it couldn't.")
+
+
 class SyncTriggerRequest(BaseModel):
     mode: str = Field(default="incremental", description="'full' or 'incremental'. Falls back to 'full' if the source doesn't support incremental.")
 

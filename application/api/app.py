@@ -71,6 +71,7 @@ from schemas import (
     AnalyticsSummaryOut, AnalyticsDetailOut, PurchaseTrackingOut,
     UpgradeRequestCreate, UpgradeRequestReceived,
     SyncRun, SyncChange, SiteConnectionStatus, SyncTriggerRequest, DataSourceUpdate, PushSecretIssued,
+    FieldMappingIn, SourceFieldsOut,
 )
 
 
@@ -1372,6 +1373,37 @@ async def update_my_data_source(data_source_id: int, payload: DataSourceUpdate, 
         return data_source_service.update_data_source(client_id, data_source_id, payload)
     except data_source_service.NotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error))
+    except data_source_service.ValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+
+@app.get("/clients/me/data-sources/{data_source_id}/fields", tags=["selfServiceClient"], response_model=SourceFieldsOut, summary="What LIKYLY reads, and can read, in a source", responses=_errors(401, 404))
+async def get_my_data_source_fields(data_source_id: int, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """The mapping in force and, for a source LIKYLY reads, the fields its first items carry right
+    now with an example each - the choices offered by the console's connector settings. The source
+    is read on the spot; when it doesn't answer, `fields` is empty and `error` says why."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    try:
+        return await run_in_threadpool(data_source_service.source_fields, client_id, data_source_id)
+    except data_source_service.NotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+
+@app.put("/clients/me/data-sources/{data_source_id}/field-mapping", tags=["selfServiceClient"], response_model=DataSource, summary="Choose what LIKYLY reads in the products", responses=_errors(401, 403, 404, 422))
+async def save_my_field_mapping(data_source_id: int, payload: FieldMappingIn, request: Request, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """Pro plan (403 on Free). The whole mapping is replaced: the product's own fields (title,
+    description, price...) and its characteristics (`attributes`, 50 at most). It applies to every
+    product at the next sync, or the next push. The field that identifies a product can't change
+    here - every product would be created a second time."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    try:
+        return await run_in_threadpool(data_source_service.save_characteristics, client_id, data_source_id, payload.mapping)
+    except data_source_service.NotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except data_source_service.PlanLimitError:
+        raise HTTPException(status_code=403, detail=pick(
+            request,
+            fr="Choisir ce que LIKYLY lit dans tes produits fait partie du plan Pro.",
+            en="Choosing what LIKYLY reads in your products is part of the Pro plan.",
+        ))
     except data_source_service.ValidationError as error:
         raise HTTPException(status_code=422, detail=str(error))
 

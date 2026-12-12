@@ -68,6 +68,38 @@ def detected_fields(sample: list[dict[str, Any]]) -> list[str]:
     return list(seen.keys())
 
 
+def _example(value: Any) -> str:
+    text = ", ".join(str(v) for v in value[:5]) if isinstance(value, list) else str(value)
+    text = " ".join(text.split())
+    return text if len(text) <= 80 else text[:79] + "…"
+
+
+def field_paths(sample: list[dict[str, Any]], max_depth: int = 3, max_paths: int = 100) -> list[dict[str, str]]:
+    """Every path a mapping can name in the sample, nested ones included, each with an example
+    value: [{"path": "title.fr", "example": "Vol de nuit"}]. A list of plain values is one path;
+    a list of records is described by its first one (`variants[0].price`)."""
+    found: dict[str, str] = {}
+
+    def walk(value: Any, path: str, depth: int) -> None:
+        if len(found) >= max_paths or value is None or value == "" or value == [] or value == {}:
+            return
+        if isinstance(value, dict):
+            if depth >= max_depth:
+                return
+            for key, child in value.items():
+                # A key holding a path character can't be named by a path (see _PATH_SEGMENT).
+                if isinstance(key, str) and key and not re.search(r"[.\[\]]", key):
+                    walk(child, f"{path}.{key}" if path else key, depth + 1)
+        elif isinstance(value, list) and isinstance(value[0], (dict, list)):
+            walk(value[0], f"{path}[0]", depth)
+        else:
+            found.setdefault(path, _example(value))
+
+    for record in sample:
+        walk(record, "", 0)
+    return [{"path": path, "example": example} for path, example in found.items()]
+
+
 def suggest_mapping(sample: list[dict[str, Any]]) -> dict[str, Any]:
     """Best-effort default mapping from a sample's shape - a starting point a caller can
     accept as-is or override per field, never persisted on its own (configure_field_mapping /

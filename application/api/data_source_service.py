@@ -17,7 +17,8 @@ if _utils_dir not in sys.path:
 import crypto  # noqa: E402
 import db  # noqa: E402
 from connectors import SOURCE_TYPES, build_connector, get_source_type  # noqa: E402
-from connectors.field_mapping import apply_mapping  # noqa: E402
+from connectors import magento, shopify, woocommerce  # noqa: E402
+from connectors.field_mapping import NORMALIZED_FIELDS, apply_mapping, field_paths  # noqa: E402
 from db import hash_api_key  # noqa: E402
 from sync_engine import SyncEngine  # noqa: E402
 
@@ -254,7 +255,75 @@ def save_field_mapping(client_id: int, data_source_id: int, mapping: dict[str, A
     _require(client_id, data_source_id)
     if "external_id" not in mapping or "title" not in mapping:
         raise ValidationError("mapping must at least set 'external_id' and 'title'")
-    return db.update_data_source(client_id, data_source_id, field_mapping=mapping)
+    # The bookmark of an incremental sync goes too: the next sync has to read every item again,
+    # not only those changed since, for the new mapping to reach the whole catalog.
+    return db.update_data_source(client_id, data_source_id, field_mapping=mapping, cursor=None)
+
+
+# What these connectors read when the mapping says nothing else (their normalize_item merges it under).
+_DEFAULT_MAPPINGS: dict[str, dict[str, Any]] = {
+    "shopify": shopify.DEFAULT_MAPPING, "magento": magento.DEFAULT_MAPPING, "woocommerce": woocommerce.DEFAULT_MAPPING,
+}
+# The plans that choose, in the console, what LIKYLY reads in each product.
+CHARACTERISTICS_PLANS = frozenset({db.PLAN_PRO, db.PLAN_UNLIMITED})
+MAX_CHARACTERISTICS = 50
+# Characteristics live next to these in an item's properties: the same name would be overwritten.
+_RESERVED_CHARACTERISTICS = frozenset(NORMALIZED_FIELDS) | {"categories", "attributes"}
+
+
+def _effective_mapping(row: dict[str, Any]) -> dict[str, Any]:
+    return {**_DEFAULT_MAPPINGS.get(row["type"], {}), **(row.get("field_mapping") or {})}
+
+
+def source_fields(client_id: int, data_source_id: int) -> dict[str, Any]:
+    """The mapping in force and the fields found in the source right now, each with an example -
+    what the console offers when choosing what LIKYLY reads. A push source has nothing LIKYLY can
+    go and read: `fields` is empty, and its `readable` false."""
+    row = _require(client_id, data_source_id)
+    mapping = _effective_mapping(row)
+    if get_source_type(row["type"]).fixed_sync_mode == "push":
+        return {"mapping": mapping, "readable": False, "fields": [], "error": None}
+    try:
+        sample = _connector_for(client_id, row).preview(5).sample
+    except Exception as error:
+        return {"mapping": mapping, "readable": True, "fields": [], "error": str(error)}
+    return {"mapping": mapping, "readable": True, "fields": field_paths(sample), "error": None}
+
+
+def save_characteristics(client_id: int, data_source_id: int, mapping: dict[str, Any]) -> dict[str, Any]:
+    """save_field_mapping for the console: Pro only, and stricter - what identifies an item can't
+    change there (every product would be created a second time under its new id)."""
+    current = _effective_mapping(_require(client_id, data_source_id))
+    if db.get_client_plan(client_id) not in CHARACTERISTICS_PLANS:
+        raise PlanLimitError(f"Choosing what LIKYLY reads in your products is part of the Pro plan: {db.UPGRADE_URL}")
+    identifier = current.get("external_id") or mapping.get("external_id")
+    if mapping.get("external_id") not in (None, identifier):
+        raise ValidationError("The field that identifies a product can't be changed here: every product would be created a second time")
+
+    def path(name: str, value: Any) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200:
+            raise ValidationError(f"'{name}' must name a field of the source (200 characters at most)")
+        return value.strip()
+
+    unknown = set(mapping) - set(NORMALIZED_FIELDS) - {"attributes"}
+    if unknown:
+        raise ValidationError(f"Unknown fields: {', '.join(sorted(unknown))}")
+    clean: dict[str, Any] = {k: path(k, v) for k, v in mapping.items() if k != "attributes" and v not in (None, "")}
+    clean["external_id"] = identifier
+    attributes = mapping.get("attributes") or {}
+    if not isinstance(attributes, dict):
+        raise ValidationError("attributes must be {name: path}")
+    if len(attributes) > MAX_CHARACTERISTICS:
+        raise ValidationError(f"{MAX_CHARACTERISTICS} characteristics at most")
+    clean["attributes"] = {}
+    for raw_name, value in attributes.items():
+        name = str(raw_name).strip()
+        if not name or len(name) > 64:
+            raise ValidationError("A characteristic needs a name, 64 characters at most")
+        if name in _RESERVED_CHARACTERISTICS:
+            raise ValidationError(f"'{name}' is already one of the product's own fields: choose another name")
+        clean["attributes"][name] = path(name, value)
+    return save_field_mapping(client_id, data_source_id, clean)
 
 
 def trigger_sync(client_id: int, data_source_id: int, mode: str) -> dict[str, Any]:
