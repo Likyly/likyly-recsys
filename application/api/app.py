@@ -71,7 +71,7 @@ from schemas import (
     AnalyticsSummaryOut, AnalyticsDetailOut, PurchaseTrackingOut,
     UpgradeRequestCreate, UpgradeRequestReceived,
     SyncRun, SyncChange, SiteConnectionStatus, SyncTriggerRequest, DataSourceUpdate, PushSecretIssued,
-    FieldMappingIn, SourceFieldsOut,
+    FieldMappingIn, SourceFieldsOut, CatalogSimilarity, CatalogSimilarityUpdate, CatalogSimilarityPreviewRequest, CatalogSimilarityPreview,
 )
 
 
@@ -154,6 +154,7 @@ import demo_showroom
 import db
 import rec_log_queue
 import data_source_service
+import similarity_service
 
 
 # Make sure the products/users/interactions/clients tables exist - harmless no-op if they do.
@@ -1074,6 +1075,45 @@ async def delete_my_index(index_name: IndexNamePath, supabase_user_id: str = Dep
     removed = delete_catalog(client_id, index_name)
     forget_catalog(client_id, index_name)
     return {"message": f"Index '{index_name}' deleted ({removed} item(s))"}
+
+async def _similarity(request: Request, call, *args):
+    """Runs a similarity_service function, its refusals turned into the API's answers."""
+    try:
+        return await run_in_threadpool(call, *args)
+    except similarity_service.NotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except similarity_service.PlanLimitError:
+        raise HTTPException(status_code=403, detail=pick(
+            request,
+            fr="Choisir les caractéristiques qui comptent dans la ressemblance fait partie du plan Pro.",
+            en="Choosing the characteristics that count in the similarity is part of the Pro plan.",
+        ))
+    except similarity_service.ValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+
+
+@app.get("/clients/me/indexes/{index_name}/similarity", tags=["selfServiceClient"], response_model=CatalogSimilarity, summary="What counts in a catalog's similarity", responses=_errors(401, 404))
+async def get_my_index_similarity(index_name: IndexNamePath, request: Request, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """The characteristics of the catalog's items, each with how much it counts when LIKYLY looks
+    for items that are alike. The texts (title, description, category) always count."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    return await _similarity(request, similarity_service.settings, client_id, index_name)
+
+@app.put("/clients/me/indexes/{index_name}/similarity", tags=["selfServiceClient"], response_model=CatalogSimilarity, summary="Choose what counts in a catalog's similarity", responses=_errors(401, 403, 404, 422))
+async def save_my_index_similarity(index_name: IndexNamePath, payload: CatalogSimilarityUpdate, request: Request, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """Pro plan (403 on Free), 10 characteristics at most. Applies at once to the recommendations
+    that rank items by likeness (similar content, session, hybrid) - not to the trained model,
+    which learns from what visitors do."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    return await _similarity(request, similarity_service.save, client_id, index_name, payload.weights)
+
+@app.post("/clients/me/indexes/{index_name}/similarity/preview", tags=["selfServiceClient"], response_model=CatalogSimilarityPreview, summary="Try what counts in a catalog's similarity", responses=_errors(401, 403, 404, 422))
+async def preview_my_index_similarity(index_name: IndexNamePath, payload: CatalogSimilarityPreviewRequest, request: Request, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """The items most like one of the catalog, as ranked today and with the weights sent. Saves
+    nothing and records nothing. A placement adds its own rules on top (sales, filters, the
+    trained model)."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    return await _similarity(request, similarity_service.preview, client_id, index_name, payload.item_id, payload.weights)
 
 @app.get("/clients/me/placements", tags=["selfServiceClient"], response_model=List[Placement], summary="List my placements", responses=_errors(401, 404))
 async def list_my_placements(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
@@ -3210,6 +3250,7 @@ _READ_ONLY_EXEMPT = (
     ("POST", re.compile(r"^/clients/me/generateModel$")),
     ("PUT", re.compile(r"^/clients/me/oauth-grants/[^/]+$")),  # connecting an assistant, in read-only too
     ("POST", re.compile(r"^/placements/[^/]+/preview$")),
+    ("POST", re.compile(r"^/clients/me/indexes/[^/]+/similarity/preview$")),
     ("POST", re.compile(r"^/data-sources/[^/]+/(test|preview|field-mapping/dry-run)$")),
     ("POST", re.compile(r"^/audits$")),  # the audit of likyly.com/audit touches no workspace
 )

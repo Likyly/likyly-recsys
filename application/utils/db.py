@@ -864,6 +864,9 @@ class CatalogModel(Base):
     client_id = Column(Integer, ForeignKey("clients.id", ondelete="CASCADE"), primary_key=True)
     name = Column(String(64), primary_key=True)
     label = Column(String(120), nullable=True)
+    # The characteristics that count in this catalog's similarity, with their weight
+    # ({"aircraft": 1}) - see attribute_similarity.py. Null: only the texts are compared.
+    similarity = Column(JSONB, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"))
 
 
@@ -2248,6 +2251,39 @@ def save_catalog(client_id: int, name: str, label: Optional[str]) -> None:
             .on_conflict_do_update(index_elements=["client_id", "name"], set_={"label": label})
         )
         session.commit()
+
+
+def get_catalog_similarity(client_id: int, name: str) -> dict[str, int]:
+    """The characteristics that count in this catalog's similarity: {name: weight}, {} for none."""
+    def load() -> dict[str, int]:
+        with SessionLocal() as session:
+            row = session.query(CatalogModel.similarity).filter_by(client_id=client_id, name=name).first()
+            return dict(row[0]) if row and row[0] else {}
+    return hot_cache.get_or_load(("products", client_id, name, "similarity"), load)
+
+
+def save_catalog_similarity(client_id: int, name: str, weights: dict[str, int]) -> None:
+    value = weights or None
+    with SessionLocal() as session:
+        session.execute(
+            pg_insert(CatalogModel.__table__)
+            .values(client_id=client_id, name=name, similarity=value)
+            .on_conflict_do_update(index_elements=["client_id", "name"], set_={"similarity": value})
+        )
+        session.commit()
+    hot_cache.drop("products", client_id, name)
+
+
+def fetch_catalog_attributes(client_id: int, product_type: str, names: Optional[list[str]] = None) -> tuple[list[int], list[dict]]:
+    """Every item's internal id and properties - those of `names` only, when given."""
+    with SessionLocal() as session:
+        wanted = [ProductModel.properties] if names is None else [ProductModel.properties[n] for n in names]
+        rows = session.query(ProductModel.work_id, *wanted).filter(
+            ProductModel.client_id == client_id, ProductModel.product_type == product_type,
+        ).order_by(ProductModel.work_id).all()
+    if names is None:
+        return [r[0] for r in rows], [r[1] or {} for r in rows]
+    return [r[0] for r in rows], [dict(zip(names, r[1:])) for r in rows]
 
 
 def forget_catalog(client_id: int, name: str) -> None:

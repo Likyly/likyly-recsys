@@ -603,6 +603,43 @@ class CatalogIndex(BaseModel):
     last_updated_at: Optional[datetime] = Field(default=None, description="When a product of this catalog was last added or changed, whatever wrote it (a connector, a file, the API, the console). Null while it is empty.")
 
 
+class CatalogCharacteristic(BaseModel):
+    name: str = Field(description="A key of the items' `properties`.")
+    kind: str = Field(description="'text' (the same value or not), 'list' (the values in common) or 'number' (how close).")
+    filled: int = Field(description="How many items have it.")
+    distinct: int = Field(description="How many different values it takes.")
+    examples: List[str] = Field(description="Its commonest values.")
+    issue: Optional[str] = Field(default=None, description="Why counting it would change little: 'unique' (hardly two items share a value), 'same' (they all have the same one), 'missing' (no item has it any more). Null: it tells items apart.")
+    weight: int = Field(description="0: doesn't count. 1: counts. 3: counts a lot (the texts weigh 3).")
+
+
+class CatalogSimilarity(BaseModel):
+    editable: bool = Field(description="Whether the plan lets this workspace choose (Pro).")
+    item_count: int
+    max_active: int
+    characteristics: List[CatalogCharacteristic]
+
+
+class CatalogSimilarityUpdate(BaseModel):
+    weights: dict[str, int] = Field(description="{characteristic: 0, 1 or 3} - the whole choice: one left out doesn't count.", examples=[{"aircraft": 3, "difficulty": 1}])
+
+
+class CatalogSimilarityPreviewRequest(CatalogSimilarityUpdate):
+    item_id: str = Field(min_length=1, max_length=255, description="The item to find similar ones for.")
+
+
+class SimilarItemPreview(BaseModel):
+    item_id: str
+    title: Optional[str] = None
+    image: Optional[str] = None
+    shared: List[str] = Field(description="The characteristics counted that it has in common with the item.")
+
+
+class CatalogSimilarityPreview(BaseModel):
+    current: List[SimilarItemPreview] = Field(description="The most similar items as ranked today.")
+    tried: List[SimilarItemPreview] = Field(description="The most similar items with the weights sent. Nothing is saved.")
+
+
 class SiteSeen(BaseModel):
     origin: str = Field(description="Scheme, host and port of a page that called LIKYLY with this workspace's keys.")
     first_seen_at: datetime

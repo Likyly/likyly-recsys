@@ -33,7 +33,10 @@ from modelData import (  # noqa: E402
     SEMANTIC_BLEND_WEIGHT, _model_path, build_user_item_matrix, compute_popularity_scores,
     get_cosine_similarities_cached, load_model, predict_items_from_user_api,
 )
+import hot_cache  # noqa: E402
+from attribute_similarity import AttributeIndex, BlendedSimilarity  # noqa: E402
 from db import (  # noqa: E402
+    PLAN_PRO, PLAN_UNLIMITED, fetch_catalog_attributes, get_catalog_similarity, get_client_plan,
     KIND_ITEM, KIND_USER, PURCHASE, co_purchased_work_ids, co_purchased_with_any, count_user_signal_interactions, fetch_item_properties,
     find_similar_by_embedding, get_active_model_version, get_dominant_event_type,
     get_recent_viewed_work_ids, get_recent_viewed_work_ids_for_session, resolve_external_ids,
@@ -105,15 +108,45 @@ def popularity_label(client_id: int) -> str:
     return dominant["label"].lower()
 
 
-def _catalog_similarity(client_id: int, product_type: str):
-    """(catalog, cosine matrix, work_id -> matrix row). The matrix rows are positional in
-    `catalog` - get_data_similarities never drops rows precisely so that holds."""
+# The plans that choose which characteristics count in the similarity.
+SIMILARITY_PLANS = frozenset({PLAN_PRO, PLAN_UNLIMITED})
+
+
+def similarity_weights(client_id: int, product_type: str) -> dict[str, int]:
+    """The characteristics that count in this catalog's similarity; {} off the Pro plan (the
+    choice is kept, and applies again if the workspace comes back to it)."""
+    weights = get_catalog_similarity(client_id, product_type)
+    return weights if weights and get_client_plan(client_id) in SIMILARITY_PLANS else {}
+
+
+def _attribute_index(client_id: int, product_type: str, names: list[str], work_ids: list[int]) -> AttributeIndex:
+    """The catalog's characteristics, one line per `work_ids`. Kept under the catalog's products in
+    hot_cache: a written product drops it too."""
+    def load() -> AttributeIndex:
+        ids, values = fetch_catalog_attributes(client_id, product_type, names)
+        by_id = dict(zip(ids, values))
+        return AttributeIndex(work_ids, {n: [by_id.get(w, {}).get(n) for w in work_ids] for n in names})
+    key = ("products", client_id, product_type, "attributes", tuple(names))
+    index = hot_cache.get_or_load(key, load)
+    # The products were read again since (another process wrote one): line the two up again.
+    return index if index.work_ids == work_ids else load()
+
+
+def _catalog_similarity(client_id: int, product_type: str, weights: Optional[dict[str, int]] = None):
+    """(catalog, similarity matrix, work_id -> matrix row). The matrix rows are positional in
+    `catalog` - get_data_similarities never drops rows precisely so that holds. The matrix is the
+    texts' cosine similarity, or a BlendedSimilarity when characteristics count too: the catalog's
+    own choice, or `weights` when given (a choice being tried, {} for the texts alone)."""
     data_works = get_data(product_type, product_id=None, count=None, client_id=client_id)
     data_similarities = get_data_similarities(data_works)
     cosine_sim, _ = get_cosine_similarities_cached(
         data_works, data_similarities['bag_of_words'], stopwords_terms, "Tfidf", client_id, product_type
     )
     work_id_to_idx = dict(zip(data_works['work_id'], range(len(data_works))))
+    chosen = similarity_weights(client_id, product_type) if weights is None else weights
+    if chosen and not data_works.empty:
+        index = _attribute_index(client_id, product_type, sorted(chosen), [int(w) for w in data_works['work_id']])
+        return data_works, BlendedSimilarity(cosine_sim, index, chosen), work_id_to_idx
     return data_works, cosine_sim, work_id_to_idx
 
 
@@ -175,10 +208,12 @@ def rec_popular(
     return records
 
 
-def rec_content(client_id: int, product_type: str, work_id: int, count: int) -> list[dict]:
-    """Content-based: TF-IDF cosine similarity blended with pgvector semantic neighbors.
+def rec_content(client_id: int, product_type: str, work_id: int, count: int, weights: Optional[dict[str, int]] = None) -> list[dict]:
+    """Content-based: TF-IDF cosine similarity blended with pgvector semantic neighbors, then with
+    the characteristics the catalog makes count (`weights` tries others, see _catalog_similarity).
     [] if the anchor isn't in the catalog."""
-    data_works, cosine_sim, work_id_to_idx = _catalog_similarity(client_id, product_type)
+    data_works, cosine_sim, work_id_to_idx = _catalog_similarity(client_id, product_type, weights)
+    blended = cosine_sim if isinstance(cosine_sim, BlendedSimilarity) else None
     if work_id not in work_id_to_idx:
         return []
     anchor_idx = work_id_to_idx[work_id]
@@ -190,23 +225,38 @@ def rec_content(client_id: int, product_type: str, work_id: int, count: int) -> 
     pool_size = min(len(data_works), count * 5 + 1)
     tfidf_candidates = _top_similar(cosine_sim[anchor_idx], data_works, anchor_idx, limit=pool_size - 1)
 
-    semantic_neighbors = find_similar_by_embedding(client_id, product_type, work_id, count=pool_size - 1)
+    # With characteristics, a candidate can come from them alone: its semantic score must be known
+    # too, or it would count as "nothing in common".
+    semantic_pool = min(len(data_works) - 1, max(pool_size - 1, 500)) if blended is not None else pool_size - 1
+    semantic_neighbors = find_similar_by_embedding(client_id, product_type, work_id, count=semantic_pool)
     semantic_map = {n["work_id"]: n["semantic_similarity"] for n in semantic_neighbors}
 
     # Union of both candidate sets, so a strong semantic-only match isn't dropped just
     # because it fell outside the narrower TF-IDF pool, and vice versa.
-    candidate_ids = set(tfidf_candidates["work_id"].tolist()) | set(semantic_map.keys())
+    candidate_ids = set(tfidf_candidates["work_id"].tolist()) | {n["work_id"] for n in semantic_neighbors[:pool_size - 1]}
     candidates = data_works[data_works["work_id"].isin(candidate_ids)].copy()
     if candidates.empty:
         return []
 
-    tfidf_map = dict(zip(tfidf_candidates["work_id"], tfidf_candidates["content_similarity"]))
+    positions = np.array([work_id_to_idx[w] for w in candidates["work_id"]])
+    if blended is not None:
+        tfidf_map = dict(zip(candidates["work_id"], blended.text[anchor_idx][positions]))
+    else:
+        tfidf_map = dict(zip(tfidf_candidates["work_id"], tfidf_candidates["content_similarity"]))
     candidates["content_similarity"] = candidates["work_id"].map(tfidf_map).fillna(0.0)
     candidates["semantic_similarity"] = candidates["work_id"].map(semantic_map).fillna(0.0)
 
     tfidf_norm = normalize_scores(candidates["content_similarity"])
     semantic_norm = normalize_scores(candidates["semantic_similarity"])
     candidates["score"] = (1 - SEMANTIC_BLEND_WEIGHT) * tfidf_norm + SEMANTIC_BLEND_WEIGHT * semantic_norm
+    shared: dict[int, list[str]] = {}
+    if blended is not None:
+        candidates["score"] = blended.blend(anchor_idx, candidates["score"].to_numpy(), positions)
+        closeness = blended.closeness(anchor_idx)
+        shared = {
+            int(w): [name for name, row in closeness.items() if row[p] >= 0.5]
+            for w, p in zip(candidates["work_id"], positions)
+        }
     source_genre = data_works.iloc[anchor_idx]['genre_1']
     candidates = diversify_by_genre(candidates, {source_genre} if source_genre else set(), count)
 
@@ -221,8 +271,10 @@ def rec_content(client_id: int, product_type: str, work_id: int, count: int) -> 
         record['explanation'] = {
             "reason": (
                 f"Similaire à « {title} » par le contenu (texte + similarité sémantique)"
+                + (f", {', '.join(shared[int(record['work_id'])])} en commun" if shared.get(int(record['work_id'])) else "")
                 + (f", populaire ({interaction_count} {label})" if interaction_count else "")
             ),
+            **({"shared_characteristics": shared.get(int(record['work_id']), [])} if blended is not None else {}),
             "content_similarity": record.get('content_similarity'),
             "semantic_similarity": record.get('semantic_similarity'),
             "popularity_score": record.get('popularity_score'),
