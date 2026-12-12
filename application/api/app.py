@@ -513,6 +513,22 @@ MFA_REQUIRED_DETAIL = "Two-step verification required: enter the code from your 
 OAUTH_TOKEN_ON_CONSOLE_DETAIL = "This route needs a likyly.com session - an assistant's access token only works through mcp.likyly.com"
 
 
+# Email domains whose accounts may not use LIKYLY: sign-ups seen abusing the service. The domain
+# and its subdomains are refused on every console and assistant route (no workspace, no keys, no
+# welcome email), whatever the sign-in method. LIKYLY_BLOCKED_EMAIL_DOMAINS (comma-separated)
+# adds domains without a release. Keep in step with the website's sign-up form
+# (likyly-website src/lib/blockedEmailDomains.ts).
+BLOCKED_EMAIL_DOMAINS = frozenset({"inacapmail.cl"}) | frozenset(
+    d.strip().lower().lstrip("@") for d in os.environ.get("LIKYLY_BLOCKED_EMAIL_DOMAINS", "").split(",") if d.strip()
+)
+BLOCKED_ACCOUNT_DETAIL = "This account cannot use LIKYLY - contact support@likyly.com"
+
+
+def is_blocked_email(email: Optional[str]) -> bool:
+    domain = (email or "").strip().lower().rpartition("@")[2]
+    return bool(domain) and any(domain == d or domain.endswith("." + d) for d in BLOCKED_EMAIL_DOMAINS)
+
+
 def _verified_session(authorization: Optional[str], allow_oauth: bool = False) -> dict:
     """The session JWT, checked like _decode_supabase_jwt, plus the second factor: right after a
     correct password, an account with two-step verification only has an aal1 session until its
@@ -523,6 +539,9 @@ def _verified_session(authorization: Optional[str], allow_oauth: bool = False) -
     account deletion, workspaces…) refuse it. Only _client_id_for_oauth_token accepts it, for
     the admin routers' OAUTH_SCOPES."""
     payload = _decode_supabase_jwt(authorization)
+    if is_blocked_email(payload.get("email")):
+        log_event("blocked_account_refused")
+        raise HTTPException(status_code=403, detail=BLOCKED_ACCOUNT_DETAIL)
     if payload.get("client_id") and not allow_oauth:
         raise HTTPException(status_code=401, detail=OAUTH_TOKEN_ON_CONSOLE_DETAIL)
     if payload.get("aal") != "aal2" and _has_verified_mfa_factor(payload["sub"]):
