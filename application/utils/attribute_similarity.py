@@ -47,6 +47,15 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _spelled(value: Any) -> str:
+    """A value as shown to people: true / false, and 12 rather than 12.0."""
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return " ".join(str(value).split())
+
+
 def _numeric(values: Sequence[Any]) -> bool:
     filled = [v for v in values if v is not None and v != ""]
     return bool(filled) and all(_is_number(v) for v in filled)
@@ -136,7 +145,7 @@ class BlendedSimilarity:
 def describe(properties: Sequence[Optional[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Every characteristic of a catalog's items: how many items have it, how many different
     values, the commonest ones, and whether it can tell products apart - `issue` is "unique" when
-    hardly two products share a value, "same" when they all do, else null."""
+    hardly two products share a value, "same" when they all do (for a number, all those that have one), else null."""
     items = [p or {} for p in properties]
     # A catalog sends its category twice, alone and as a list: the list only says more when it has several.
     several = any(isinstance(p.get("categories"), list) and len(p["categories"]) > 1 for p in items)
@@ -149,10 +158,10 @@ def describe(properties: Sequence[Optional[dict[str, Any]]]) -> list[dict[str, A
         if not per_item or any(t[0].startswith(("http://", "https://")) for t in per_item[:20]):
             continue
         counts = Counter(t for ts in per_item for t in ts)
-        spelled = {t: " ".join(str(v).split()) for value in values for v in (value if isinstance(value, list) else [value]) if _scalar(v) for t in tokens(v)}
+        spelled = {t: _spelled(v) for value in values for v in (value if isinstance(value, list) else [value]) if _scalar(v) for t in tokens(v)}
         numeric = _numeric(values)
         sharing = sum(1 for ts in per_item if any(counts[t] > 1 for t in ts)) / len(per_item)
-        issue = "same" if len(counts) == 1 and len(per_item) == len(items) else "unique" if not numeric and sharing < 0.1 else None
+        issue = "same" if len(counts) == 1 and (numeric or len(per_item) == len(items)) else "unique" if not numeric and sharing < 0.1 else None
         found.append({
             "name": name, "kind": "number" if numeric else "list" if any(isinstance(v, list) for v in values) else "text",
             "filled": len(per_item), "distinct": len(counts), "issue": issue,

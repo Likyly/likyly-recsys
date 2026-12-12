@@ -88,6 +88,13 @@ def test_describe_says_what_can_tell_products_apart():
     assert describe([None, {}]) == []
 
 
+def test_a_number_with_one_value_tells_nothing_apart_and_examples_read_well():
+    items = [{"price": 0.0, "new": True}, {"price": 0.0, "new": False}, {"new": False}, {"new": True}]
+    found = {c["name"]: c for c in describe(items)}
+    assert found["price"]["issue"] == "same" and found["price"]["examples"] == ["0"]
+    assert found["new"]["issue"] is None and sorted(found["new"]["examples"]) == ["false", "true"]
+
+
 # --- the engine ---
 
 def test_nothing_chosen_changes_nothing(pro):
