@@ -71,6 +71,9 @@ class RemoteFileConnector(Connector):
     credentials: {"header": "Authorization", "value": "Bearer ..."} for a source behind a
     static auth header, or {} for a public file."""
 
+    # What the file is when the config doesn't say.
+    default_format = "csv"
+
     @network_retry
     def _request(self, headers: dict[str, str]) -> requests.Response:
         return safe_http.get(self.config["url"], headers=headers, timeout=_TIMEOUT)
@@ -90,7 +93,7 @@ class RemoteFileConnector(Connector):
 
     def _read_rows(self) -> list[dict[str, Any]]:
         text = self._fetch_text()
-        fmt = self.config.get("format", "csv")
+        fmt = self.config.get("format") or self.default_format
         if fmt == "csv":
             return list(csv.DictReader(io.StringIO(text)))
         if fmt == "json":
@@ -125,3 +128,10 @@ class RemoteFileConnector(Connector):
 
     def normalize_item(self, raw: dict[str, Any], field_mapping: dict[str, Any]) -> NormalizedItem:
         return apply_mapping(raw, field_mapping)
+
+
+class RemoteJsonConnector(RemoteFileConnector):
+    """A "json_url" source: JSON unless its config says otherwise. Read as CSV, a JSON answer on
+    one line is a header without rows - a sync that succeeds with 0 items."""
+
+    default_format = "json"

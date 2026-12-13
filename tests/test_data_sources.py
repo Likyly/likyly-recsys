@@ -628,3 +628,18 @@ def test_candidate_credentials_are_tried_without_replacing_the_ones_that_work(ht
     assert source["status"] == "connected" and source["last_error"] is None, "a candidate's failure is not the source's"
     assert http.post(f"/data-sources/{ds_id}/test", headers=tenant.secret).json()["ok"] is True, "stored credentials untouched"
     assert http.post(f"/data-sources/{ds_id}/test", headers=tenant.secret, json={"credentials": {"token": "good"}}).json()["ok"] is True
+
+
+def test_a_json_url_source_reads_json_without_being_told_the_format(monkeypatch):
+    """Read as CSV, one line of JSON was a header without rows: a "success" with 0 items."""
+    from connectors.registry import build_connector
+
+    answers = {"body": '{"articles":[{"id":"a"},{"id":"b"}]}'}
+    monkeypatch.setattr("connectors.csv_file.RemoteFileConnector._fetch_text", lambda self: answers["body"])
+
+    def read(type_, **config):
+        return [r["id"] for page in build_connector(type_, {"url": "https://example.com/f", **config}, {}).full_sync() for r in page.raw_records]
+
+    assert read("json_url", items_path="articles") == read("json_url", items_path="articles", format="json") == ["a", "b"]
+    answers["body"] = "id,title\nc,C\n"
+    assert read("csv_url") == read("json_url", format="csv") == ["c"]

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Optional, Type
 
 from .base import Connector
-from .csv_file import CsvUploadConnector, RemoteFileConnector, uploaded_file_path
+from .csv_file import CsvUploadConnector, RemoteFileConnector, RemoteJsonConnector, uploaded_file_path
 from .magento import MagentoConnector
 from .rest_api import RestApiConnector
 from .shopify import ShopifyConnector
@@ -42,7 +42,7 @@ SOURCE_TYPES: dict[str, SourceTypeInfo] = {
     "json_url": SourceTypeInfo(
         id="json_url", label="JSON by URL",
         description="A JSON file/endpoint hosted at a URL, fetched fresh on every sync.",
-        connector_class=RemoteFileConnector, supports_incremental=False, requires_credentials=False,
+        connector_class=RemoteJsonConnector, supports_incremental=False, requires_credentials=False,
     ),
     "rest_api": SourceTypeInfo(
         id="rest_api", label="Generic REST/JSON API",
