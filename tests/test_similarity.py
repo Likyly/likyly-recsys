@@ -72,6 +72,7 @@ def test_weights_share_the_score_with_the_texts():
     row = BlendedSimilarity(text, index, {"x": 1})[0]
     assert row[1:].round(3).tolist() == [0.75, 0.625]       # texts brought to 0..1, then 3/4 + 1/4
     assert BlendedSimilarity(text, index, {"x": 3})[0, 2] == 0.75
+    assert BlendedSimilarity(text, index, {"x": 0.5})[0, 2] == (3 * 0.5 + 0.5) / 3.5   # low: a seventh of the score
     # A characteristic the product doesn't have isn't counted at all.
     assert BlendedSimilarity(text, index, {"x": 1, "gone": 3})[0].tolist() == row.tolist()
 
@@ -128,6 +129,12 @@ def test_the_saved_choice_reaches_every_ranking_by_likeness(http, pro):
 
 # --- the routes ---
 
+def test_the_three_levels_are_saved_as_chosen(http, pro):
+    chosen = {"aircraft": 0.5, "level": 1, "tags": 3}
+    saved = http.put(URL, json={"weights": chosen}).json()
+    assert {c["name"]: c["weight"] for c in saved["characteristics"]} == db.get_catalog_similarity(pro, CATALOG) == chosen
+
+
 def test_settings_and_save(http, pro):
     body = http.get(URL).json()
     assert body["editable"] is True and body["item_count"] == 6
@@ -151,7 +158,7 @@ def test_preview_compares_and_saves_nothing(http, pro):
     assert http.post(f"{URL}/preview", json={"item_id": "nope", "weights": {}}).status_code == 404
 
 
-@pytest.mark.parametrize("weights", [{"aircraft": 2}, {"aircraft": -1}, {"brand": 1}])
+@pytest.mark.parametrize("weights", [{"aircraft": 2}, {"aircraft": 0.4}, {"aircraft": -1}, {"brand": 1}])
 def test_refused_choices(http, pro, weights):
     assert http.put(URL, json={"weights": weights}).status_code == 422
 

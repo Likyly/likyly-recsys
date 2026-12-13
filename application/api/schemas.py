@@ -610,7 +610,7 @@ class CatalogCharacteristic(BaseModel):
     distinct: int = Field(description="How many different values it takes.")
     examples: List[str] = Field(description="Its commonest values.")
     issue: Optional[str] = Field(default=None, description="Why counting it would change little: 'unique' (hardly two items share a value), 'same' (they all have the same one), 'missing' (no item has it any more). Null: it tells items apart.")
-    weight: int = Field(description="0: doesn't count. 1: counts. 3: counts a lot (the texts weigh 3).")
+    weight: float = Field(description="0: doesn't count. 0.5: counts a little. 1: counts. 3: counts as much as the texts, which weigh 3.")
 
 
 class CatalogSimilarity(BaseModel):
@@ -621,7 +621,7 @@ class CatalogSimilarity(BaseModel):
 
 
 class CatalogSimilarityUpdate(BaseModel):
-    weights: dict[str, int] = Field(description="{characteristic: 0, 1 or 3} - the whole choice: one left out doesn't count.", examples=[{"aircraft": 3, "difficulty": 1}])
+    weights: dict[str, float] = Field(description="{characteristic: 0, 0.5, 1 or 3} - the whole choice: one left out doesn't count.", examples=[{"aircraft": 3, "difficulty": 1}])
 
 
 class CatalogSimilarityPreviewRequest(CatalogSimilarityUpdate):

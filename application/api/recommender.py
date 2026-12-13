@@ -112,7 +112,7 @@ def popularity_label(client_id: int) -> str:
 SIMILARITY_PLANS = frozenset({PLAN_PRO, PLAN_UNLIMITED})
 
 
-def similarity_weights(client_id: int, product_type: str) -> dict[str, int]:
+def similarity_weights(client_id: int, product_type: str) -> dict[str, float]:
     """The characteristics that count in this catalog's similarity; {} off the Pro plan (the
     choice is kept, and applies again if the workspace comes back to it)."""
     weights = get_catalog_similarity(client_id, product_type)
@@ -132,7 +132,7 @@ def _attribute_index(client_id: int, product_type: str, names: list[str], work_i
     return index if index.work_ids == work_ids else load()
 
 
-def _catalog_similarity(client_id: int, product_type: str, weights: Optional[dict[str, int]] = None):
+def _catalog_similarity(client_id: int, product_type: str, weights: Optional[dict[str, float]] = None):
     """(catalog, similarity matrix, work_id -> matrix row). The matrix rows are positional in
     `catalog` - get_data_similarities never drops rows precisely so that holds. The matrix is the
     texts' cosine similarity, or a BlendedSimilarity when characteristics count too: the catalog's
@@ -208,7 +208,7 @@ def rec_popular(
     return records
 
 
-def rec_content(client_id: int, product_type: str, work_id: int, count: int, weights: Optional[dict[str, int]] = None) -> list[dict]:
+def rec_content(client_id: int, product_type: str, work_id: int, count: int, weights: Optional[dict[str, float]] = None) -> list[dict]:
     """Content-based: TF-IDF cosine similarity blended with pgvector semantic neighbors, then with
     the characteristics the catalog makes count (`weights` tries others, see _catalog_similarity).
     [] if the anchor isn't in the catalog."""

@@ -40,14 +40,14 @@ def settings(client_id: int, catalog: str) -> dict[str, Any]:
     }
 
 
-def _checked(client_id: int, catalog: str, weights: dict[str, int]) -> dict[str, int]:
+def _checked(client_id: int, catalog: str, weights: dict[str, float]) -> dict[str, float]:
     if catalog not in db.list_catalog_names(client_id):
         raise NotFoundError(f"No index '{catalog}' for this account")
     if db.get_client_plan(client_id) not in SIMILARITY_PLANS:
         raise PlanLimitError()
     active = {name: w for name, w in weights.items() if w}
     if any(w not in attribute_similarity.WEIGHTS for w in active.values()):
-        raise ValidationError(f"A weight is 0 (off), {' or '.join(str(w) for w in attribute_similarity.WEIGHTS)}")
+        raise ValidationError(f"A weight is 0 (off) or one of {', '.join(str(w) for w in attribute_similarity.WEIGHTS)}")
     if len(active) > attribute_similarity.MAX_ACTIVE:
         raise ValidationError(f"{attribute_similarity.MAX_ACTIVE} characteristics at most can count")
     _, properties = db.fetch_catalog_attributes(client_id, catalog)
@@ -58,13 +58,13 @@ def _checked(client_id: int, catalog: str, weights: dict[str, int]) -> dict[str,
     return active
 
 
-def save(client_id: int, catalog: str, weights: dict[str, int]) -> dict[str, Any]:
+def save(client_id: int, catalog: str, weights: dict[str, float]) -> dict[str, Any]:
     db.save_catalog_similarity(client_id, catalog, _checked(client_id, catalog, weights))
     rec_cache.bump_catalog(client_id, catalog)  # the answers kept were ranked the old way
     return settings(client_id, catalog)
 
 
-def _shown(client_id: int, catalog: str, work_id: int, count: int, weights: dict[str, int]) -> list[dict[str, Any]]:
+def _shown(client_id: int, catalog: str, work_id: int, count: int, weights: dict[str, float]) -> list[dict[str, Any]]:
     records = rec_content(client_id, catalog, work_id, count, weights=weights)
     return [
         {
@@ -76,7 +76,7 @@ def _shown(client_id: int, catalog: str, work_id: int, count: int, weights: dict
     ]
 
 
-def preview(client_id: int, catalog: str, item_id: str, weights: dict[str, int], count: int = 6) -> dict[str, Any]:
+def preview(client_id: int, catalog: str, item_id: str, weights: dict[str, float], count: int = 6) -> dict[str, Any]:
     """The products most like `item_id`: as they are ranked today, and with `weights`."""
     tried = _checked(client_id, catalog, weights)
     work_id: Optional[int] = resolve_internal_ids(client_id, catalog, KIND_ITEM, [item_id]).get(item_id)

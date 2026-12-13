@@ -2253,16 +2253,16 @@ def save_catalog(client_id: int, name: str, label: Optional[str]) -> None:
         session.commit()
 
 
-def get_catalog_similarity(client_id: int, name: str) -> dict[str, int]:
+def get_catalog_similarity(client_id: int, name: str) -> dict[str, float]:
     """The characteristics that count in this catalog's similarity: {name: weight}, {} for none."""
-    def load() -> dict[str, int]:
+    def load() -> dict[str, float]:
         with SessionLocal() as session:
             row = session.query(CatalogModel.similarity).filter_by(client_id=client_id, name=name).first()
             return dict(row[0]) if row and row[0] else {}
     return hot_cache.get_or_load(("products", client_id, name, "similarity"), load)
 
 
-def save_catalog_similarity(client_id: int, name: str, weights: dict[str, int]) -> None:
+def save_catalog_similarity(client_id: int, name: str, weights: dict[str, float]) -> None:
     value = weights or None
     with SessionLocal() as session:
         session.execute(

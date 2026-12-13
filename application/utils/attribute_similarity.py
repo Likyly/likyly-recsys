@@ -23,11 +23,11 @@ from typing import Any, Optional, Sequence
 import numpy as np
 from scipy import sparse
 
-# What the texts weigh next to the characteristics: one at NORMAL makes a quarter of the score,
-# one at STRONG half of it.
+# What the texts weigh next to the characteristics: one at LOW, alone, makes a seventh of the score,
+# one at NORMAL a quarter, one at STRONG half of it. The console shows these shares.
 TEXT_WEIGHT = 3.0
-NORMAL, STRONG = 1, 3
-WEIGHTS = (NORMAL, STRONG)
+LOW, NORMAL, STRONG = 0.5, 1, 3
+WEIGHTS = (LOW, NORMAL, STRONG)
 MAX_ACTIVE = 10
 # Properties that say nothing about what a product is.
 NOT_COMPARABLE = frozenset({"url", "image", "images", "stock", "in_stock", "id", "sku", "handle", "updated_at", "title", "description"})
@@ -110,7 +110,7 @@ class BlendedSimilarity:
     """Stands for the text similarity matrix (`matrix[i]`, `matrix[i, j]`, `.shape`), with the
     characteristics counted in. Rows are computed when asked for."""
 
-    def __init__(self, text: np.ndarray, index: AttributeIndex, weights: dict[str, int]):
+    def __init__(self, text: np.ndarray, index: AttributeIndex, weights: dict[str, float]):
         self.text = text
         self.shape = text.shape
         self._index = index
