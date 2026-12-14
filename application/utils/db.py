@@ -10,6 +10,7 @@ Content profile (title/description/genre_1) is optional: only needed for content
 hybrid or session recommendations. Collaborative filtering only needs `interactions`.
 """
 import hashlib
+import logging
 import os
 import secrets
 import zlib
@@ -43,7 +44,10 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import declarative_base, sessionmaker
+
+logger = logging.getLogger(__name__)
 
 # Dimension of sentence-transformers/all-MiniLM-L12-v2, the model used for semantic
 # content embeddings (see modelData.compute_embedding) - fixed by the model architecture.
@@ -933,8 +937,14 @@ def init_db():
     # create_all only creates missing tables - it never alters an existing one, so columns,
     # indexes and backfills added since a database was first created come from the SQL
     # migrations (idempotent, additive, recorded in schema_migrations).
-    from migrate import run_migrations
+    from migrate import lock_public_tables, run_migrations
     run_migrations(engine)
+    # Every table stays out of reach of Supabase's public Data API, the ones just created included.
+    # A failure is reported and retried at the next boot: it must not keep the API down.
+    try:
+        lock_public_tables(engine)
+    except SQLAlchemyError:
+        logger.exception("The tables could not be closed to Supabase's Data API")
 
 
 # ---------------------------------------------------------------------------
