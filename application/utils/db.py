@@ -45,8 +45,12 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-# Dimension of sentence-transformers/all-MiniLM-L12-v2, the model used for semantic
-# content embeddings (see modelData.compute_embedding) - fixed by the model architecture.
+# The model behind the semantic content embeddings (see modelData.compute_embedding), and its
+# dimension. Multilingual (12 languages, French and English included; Apache 2.0): the one
+# before, all-MiniLM-L12-v2, only knew English. Changing it: embedding_refresh.py recomputes
+# the stored vectors at the next start (another dimension also needs a migration).
+EMBEDDING_MODEL = "ibm-granite/granite-embedding-107m-multilingual"
+EMBEDDING_MODEL_REVISION = "d6cffd338414d6a1c1f5decfad5fec62eebc90d5"
 EMBEDDING_DIM = 384
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -353,9 +357,11 @@ class ProductModel(Base):
     url = Column(String, nullable=True)
     price = Column(Float, nullable=True)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
-    # Semantic embedding of title+description+genre (all-MiniLM-L12-v2), computed at
+    # Semantic embedding of title+description+genre (EMBEDDING_MODEL), computed at
     # ingestion time - nullable because it's only populated once a profile has content.
     embedding = Column(Vector(EMBEDDING_DIM), nullable=True)
+    # The model that made it (null: all-MiniLM-L12-v2, before this column existed).
+    embedding_model = Column(String, nullable=True)
     # Free-form item attributes as sent by the integrator (category, price, brand, ...) -
     # the public API's `properties`. genre_1/author/year/url/price above are the subset the
     # engine itself reads, derived from these at write time (see ingestion.derive_item_columns).
@@ -2649,7 +2655,7 @@ def update_product_embedding(client_id: int, product_type: str, work_id: int, em
     with SessionLocal() as session:
         session.query(ProductModel).filter_by(
             client_id=client_id, product_type=product_type, work_id=work_id,
-        ).update({"embedding": embedding})
+        ).update({"embedding": embedding, "embedding_model": EMBEDDING_MODEL})
         session.commit()
     hot_cache.drop("products", client_id, product_type)
 
@@ -2676,6 +2682,8 @@ def find_similar_by_embedding(client_id: int, product_type: str, work_id: int, c
                 ProductModel.product_type == product_type,
                 ProductModel.work_id != work_id,
                 ProductModel.embedding.isnot(None),
+                # Vectors of two models can't be compared (embedding_refresh.py is at work).
+                ProductModel.embedding_model.is_not_distinct_from(source.embedding_model),
             )
             .order_by("distance")
             .limit(count)

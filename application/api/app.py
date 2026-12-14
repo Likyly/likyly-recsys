@@ -151,6 +151,7 @@ import user_tokens
 import placement_service
 import retention
 import demo_showroom
+import embedding_refresh
 import db
 import rec_log_queue
 import data_source_service
@@ -3623,4 +3624,6 @@ if __name__ == "__main__":
     demo_showroom.start_hourly_refresh()
     # The audit's follow-up email, 48 hours after a full report was asked for (audit_followup.py).
     audit_followup.start_hourly_followups()
+    # The products whose embedding comes from an earlier model get a new one (embedding_refresh.py).
+    embedding_refresh.start()
     uvicorn.run(app, host='0.0.0.0', port=6061)

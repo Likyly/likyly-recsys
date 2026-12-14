@@ -7,7 +7,7 @@ Usage: python backfill_embeddings.py <product_type> [client_id]
 """
 import sys
 
-from db import SessionLocal, ProductModel, DEMO_CLIENT_ID
+from db import EMBEDDING_MODEL, SessionLocal, ProductModel, DEMO_CLIENT_ID
 from modelData import compute_embedding
 
 
@@ -24,6 +24,7 @@ def backfill(product_type: str, client_id: int = DEMO_CLIENT_ID) -> int:
         for i, row in enumerate(rows, start=1):
             text = " ".join(filter(None, [row.title, row.description, row.genre_1]))
             row.embedding = compute_embedding(text)
+            row.embedding_model = EMBEDDING_MODEL
             if i % 50 == 0 or i == len(rows):
                 print(f"  {i}/{len(rows)} embedded")
 

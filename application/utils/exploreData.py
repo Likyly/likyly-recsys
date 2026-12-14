@@ -99,6 +99,10 @@ if not os.path.exists(stopwords_file_path):
 with open(stopwords_file_path, 'r', encoding='utf-8') as file:
     stopwords_terms = [line.strip() for line in file if line.strip()]
 
+# Catalogs are in French or in English: the common words of both are left out, whatever the
+# language above ("le", "de", "pour" used to count as words two products have in common).
+stopwords_terms = sorted(set(stopwords_terms).union(*FALLBACK_STOPWORDS.values()))
+
 from db import fetch_products, fetch_users, fetch_interactions, PURCHASE, VIEW, DEMO_CLIENT_ID
 
 ######## PRODUCTS

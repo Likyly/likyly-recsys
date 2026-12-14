@@ -24,7 +24,7 @@ from exploreData import get_data_users_purchases, get_data_users_page_views, get
 from db import (
     DEMO_CLIENT_ID, MANUAL, record_model_version, update_model_version_file_path,
     get_active_model_version, promote_model_version,
-    update_product_embedding, find_similar_by_embedding,
+    update_product_embedding, find_similar_by_embedding, EMBEDDING_MODEL, EMBEDDING_MODEL_REVISION,
     fetch_all_interactions, fetch_interaction_totals, get_client_event_type_weights, EVENT_TIER_WEIGHTS, DEFAULT_EVENT_TIER,
     get_client_self_by_id, count_products_in_catalog,
 )
@@ -85,7 +85,7 @@ def _get_cached_sentence_transformer():
     global _SENTENCE_TRANSFORMER
     if _SENTENCE_TRANSFORMER is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
-        _SENTENCE_TRANSFORMER = SentenceTransformer('sentence-transformers/all-MiniLM-L12-v2').to(device)
+        _SENTENCE_TRANSFORMER = SentenceTransformer(EMBEDDING_MODEL, revision=EMBEDDING_MODEL_REVISION).to(device)
     return _SENTENCE_TRANSFORMER
 
 
