@@ -1,9 +1,12 @@
 // Line-by-line renderer for CI and non-TTY runs (`--yes`, pipes): no prompts, stable output,
-// non-zero exit when a step fails.
+// non-zero exit when a step fails. An AI assistant runs it with --sign-in: the browser opens on
+// likyly.com for the developer (sign in or create an account) and the keys come back on their own.
 
 import { detectEditors, detectProject, findProjectsBelow } from "./frameworks.mjs";
-import { KEY_ENV } from "./mcp.mjs";
-import { applyKey, applyStarter, connectEditors, installSdk } from "./actions.mjs";
+import { KEY_ENV, hasDeveloperKey } from "./mcp.mjs";
+import { applyDeveloperKey, applyKey, applyStarter, connectEditors, installSdk } from "./actions.mjs";
+import { startBrowserAuth } from "./auth.mjs";
+import { openUrl } from "./ui/system.mjs";
 import { AGENT_PROMPT, DOCS_URL, KEYS_URL, TAGLINE } from "./constants.mjs";
 import { PS_AGENT_PROMPT, PS_DOCS_URL } from "./prestashop.mjs";
 import { MG_AGENT_PROMPT, MG_DOCS_URL } from "./magentoModule.mjs";
@@ -34,11 +37,34 @@ function chosenEditors(opts) {
 /** A shop whose LIKYLY module draws the blocks: no code to write, the assistant checks and tunes. */
 const MODULE_PROMPTS = { prestashop: { prompt: PS_AGENT_PROMPT, docs: PS_DOCS_URL }, magento: { prompt: MG_AGENT_PROMPT, docs: MG_DOCS_URL } };
 
-function handOff(editors, project) {
+/**
+ * --sign-in: the developer's browser opens on likyly.com, this process waits (15 minutes at most).
+ * Returns the public key to write, and what to report. The keys are never printed.
+ */
+async function signIn(opts, project) {
+  const auth = await startBrowserAuth({ project, dir: opts.dir });
+  try {
+    const opened = openUrl(auth.url);
+    console.log(`  ${opened ? "Your browser opens on likyly.com" : "Open this link in your browser"}: sign in or create your account, then approve.`);
+    console.log(`    ${auth.url}`);
+    console.log(dim("    Waiting for your answer (15 minutes at most)..."));
+    const r = await auth.result;
+    const keys = applyDeveloperKey(opts, r.devKey, { account: r.account, workspace: r.workspace });
+    if (r.key) return { key: r.key, results: [{ level: "ok", text: `Signed in${r.account ? ` as ${r.account}` : ""}${r.workspace ? ` · ${r.workspace}` : ""}` }, ...keys] };
+    const text = r.timeout ? "Nobody signed in on likyly.com in time. Run the same command again" : "No public key received. Copy it from your account and run again with --public-key <pk_...>:";
+    return { key: null, results: [...keys, { level: "fail", text, hint: r.timeout ? undefined : KEYS_URL }] };
+  } finally {
+    auth.close();
+  }
+}
+
+function handOff(editors, project, signedIn = false) {
   const module = MODULE_PROMPTS[project?.id];
   if (module) {
     console.log(`\n${bold("The LIKYLY module shows the blocks: no code to write")}`);
-    if (editors.length) {
+    if (editors.length && signedIn) {
+      console.log(`  Reload your AI assistant so it finds the LIKYLY tools, then paste:\n\n     "${module.prompt}"`);
+    } else if (editors.length) {
       console.log(`  Your AI assistant can check them and tune them. Create a ${bold("developer key")} at ${KEYS_URL}, export it`);
       console.log(`  (${dim("$")} export ${KEY_ENV}=lk_...), restart your assistant and paste:`);
       console.log(`\n     "${module.prompt}"`);
@@ -47,7 +73,8 @@ function handOff(editors, project) {
     return;
   }
   console.log(`\n${bold("Last step: let your AI assistant finish the job")}`);
-  if (editors.length) {
+  if (editors.length && signedIn) console.log("  Reload your assistant so it finds the LIKYLY tools (Claude Code: /mcp, or restart it), then give it this prompt:");
+  else if (editors.length) {
     console.log(`  1. Create a ${bold("developer key")} at ${KEYS_URL} and export it:`);
     console.log(`     ${dim("$")} export ${KEY_ENV}=lk_...`);
     console.log(`  2. Restart your assistant and paste this prompt:`);
@@ -62,8 +89,9 @@ export async function runPlain(opts) {
   const editors = chosenEditors(opts);
 
   if (opts.command === "mcp") {
+    if (opts.signIn && !opts.dryRun && !hasDeveloperKey(opts.dir)) failed += report((await signIn(opts, null)).results);
     failed += report(connectEditors(opts, editors));
-    handOff(editors);
+    handOff(editors, null, hasDeveloperKey(opts.dir));
     return failed ? 1 : 0;
   }
 
@@ -86,11 +114,17 @@ export async function runPlain(opts) {
   failed += report(await installSdk(opts, project, (l) => console.log(dim(`    ${l}`))));
 
   step(3, 4, "Public key and starter file");
-  failed += report([...applyKey(opts, project, opts.publicKey), ...applyStarter(opts, project)]);
+  let key = opts.publicKey;
+  if (opts.signIn && !key && !opts.dryRun) {
+    const signed = await signIn(opts, project);
+    key = signed.key;
+    failed += report(signed.results);
+  }
+  failed += report([...applyKey(opts, project, key), ...applyStarter(opts, project)]);
 
   step(4, 4, "Connect your AI assistant (MCP)");
   failed += report(connectEditors(opts, editors));
 
-  handOff(editors, project);
+  handOff(editors, project, hasDeveloperKey(opts.dir));
   return failed ? 1 : 0;
 }

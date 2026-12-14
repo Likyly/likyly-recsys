@@ -55,6 +55,8 @@ ${blue("Commands")}
 ${blue("Options")}
   --dir <path>           project folder ${dim("(default: current folder)")}
   --public-key <key>     your LIKYLY public key ${dim("(asked otherwise)")}
+  --sign-in              with --yes: open likyly.com in the browser to sign in or create an
+                         account, and wait for the keys ${dim("(for an AI assistant running this)")}
   --editor <ids>         ${EDITORS.map((e) => e.id).join(",")} ${dim("(default: the detected ones)")}
   --placement <slug>     with cache clear: the placement to empty (default: all)
   --branch <new|current> with uninstall, in a git repository: work on a new branch
@@ -73,7 +75,7 @@ ${blue("Options")}
 `;
 
 export function parseArgs(argv) {
-  const opts = { command: "install", dir: process.cwd(), yes: false, dryRun: false, install: true, hosted: false, editors: null, publicKey: null, placement: null, branch: null, json: false, store: null, newWindow: false, port: null, days: null };
+  const opts = { command: "install", dir: process.cwd(), yes: false, signIn: false, dryRun: false, install: true, hosted: false, editors: null, publicKey: null, placement: null, branch: null, json: false, store: null, newWindow: false, port: null, days: null };
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -85,6 +87,7 @@ export function parseArgs(argv) {
     if (a === "-h" || a === "--help") opts.command = "help";
     else if (a === "-v" || a === "--version") opts.command = "version";
     else if (a === "-y" || a === "--yes") opts.yes = true;
+    else if (a === "--sign-in") opts.signIn = true;
     else if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--no-install") opts.install = false;
     else if (a === "--hosted") opts.hosted = true;

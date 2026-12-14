@@ -105,6 +105,19 @@ The developer key comes back from the browser sign-in too and is stored in
 `.likyly/credentials.env` (that folder ignores itself in git, file readable by you only); the
 MCP server reads it there, so nothing needs exporting.
 
+## From an AI assistant
+
+Claude Code, Cursor or Codex can run the whole installation from one prompt: an assistant has no
+terminal of its own, so it runs
+
+```bash
+npx -y @likyly/wizard@latest --yes --sign-in
+```
+
+The same steps as above, without questions. Your browser opens on likyly.com, where you sign in or
+create an account; the public key is written in your project and the developer key in
+`.likyly/credentials.env`, and neither is printed. The command waits up to 15 minutes for you.
+
 ## Shopify themes
 
 Run it in a theme pulled with Shopify CLI (`shopify theme pull --store <shop>.myshopify.com`).
