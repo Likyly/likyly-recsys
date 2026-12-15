@@ -223,6 +223,13 @@ jobs:
           cd ~/app/recsys-env
           cat > docker-compose.yml <<'COMPOSE'
           name: recsys-api
+          # 3 files of 10 MB of logs per container: Docker keeps them forever otherwise, on the
+          # droplet's 40 GB Docker volume shared by every project.
+          x-logging: &default-logging
+            driver: json-file
+            options:
+              max-size: "10m"
+              max-file: "3"
           services:
             recsys-api:
               image: ghcr.io/likyly/recsys-api:latest
@@ -235,6 +242,7 @@ jobs:
               networks: [web, audit, cache]
               depends_on: [recsys-redis]
               restart: unless-stopped
+              logging: *default-logging
             # Shared by the API's processes (application/utils/shared_store.py). On a network of its
             # own with recsys-api only, never published. Capped for this 2 GB droplet: when full it
             # evicts the oldest cached answers (every one has a TTL), never the recommendation
@@ -249,6 +257,7 @@ jobs:
                 - recsys_redis_data:/data
               networks: [cache]
               restart: unless-stopped
+              logging: *default-logging
               mem_limit: 160m
             # The free audit's browser (renderer/server.py). On a network of its own, shared with
             # recsys-api only; its pages reach public websites and nothing else (egress proxy).
@@ -261,6 +270,7 @@ jobs:
                 - "7000"
               networks: [audit]
               restart: unless-stopped
+              logging: *default-logging
               init: true
               mem_limit: 600m
               memswap_limit: 600m
