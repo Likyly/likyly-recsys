@@ -1,5 +1,6 @@
 """Changing the embedding model: never two models compared, every product recomputed."""
 import numpy as np
+import torch
 
 import db
 import embedding_refresh
@@ -77,3 +78,20 @@ def test_a_product_written_meanwhile_is_left_alone(http, tenant, monkeypatch):
 
 def test_the_common_words_of_both_languages_are_left_out():
     assert {"the", "and", "le", "pour", "avec"} <= set(stopwords_terms)
+
+
+def test_the_vocabulary_is_halved_and_the_vectors_do_not_move():
+    """The token table in bfloat16 (memory of the 2 GB droplet), the layers in float32, and
+    vectors that match the plain float32 model."""
+    from sentence_transformers import SentenceTransformer
+
+    model = modelData._get_cached_sentence_transformer()
+    transformer = model[0].auto_model
+    assert transformer.embeddings.word_embeddings.weight.dtype == torch.bfloat16
+    assert all(p.dtype == torch.float32 for p in transformer.encoder.parameters())
+
+    texts = ["Chaussure de running légère pour route", "Roman policier à Paris", "Lightweight road running shoe"]
+    halved = model.encode(texts)  # compute_embeddings is faked in conftest
+    plain = SentenceTransformer(db.EMBEDDING_MODEL, revision=db.EMBEDDING_MODEL_REVISION, device="cpu").encode(texts)
+    cosine = (halved * plain).sum(1) / (np.linalg.norm(halved, axis=1) * np.linalg.norm(plain, axis=1))
+    assert cosine.min() > 0.999

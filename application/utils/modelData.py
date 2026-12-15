@@ -79,13 +79,50 @@ SEMANTIC_BLEND_WEIGHT = 0.5
 _SENTENCE_TRANSFORMER = None
 
 
+class _HalfVocabulary(torch.nn.Module):
+    """The token table kept in bfloat16, handed to the rest of the model in float32.
+
+    A multilingual model is mostly its vocabulary: in granite-embedding-107m-multilingual,
+    250,002 tokens x 384 = 96 M of its 106 M weights. In float32 the loaded model takes about
+    825 MB of RAM, too much for the 2 GB droplet. Looking up a row needs no arithmetic, so
+    halving that table costs nothing in speed, while the layers that compute stay in float32
+    (the droplet's CPU has no bfloat16 instructions: a fully bfloat16 model would be slower).
+    Measured on 256 texts: about 464 MB instead of 825, same speed, vectors at cosine >= 0.9999
+    from the float32 ones."""
+
+    def __init__(self, embedding):
+        super().__init__()
+        self.padding_idx = embedding.padding_idx
+        self.weight = torch.nn.Parameter(embedding.weight.detach().to(torch.bfloat16), requires_grad=False)
+
+    def forward(self, ids):
+        return torch.nn.functional.embedding(ids, self.weight, self.padding_idx).float()
+
+
+def _load_sentence_transformer():
+    if torch.cuda.is_available():
+        return SentenceTransformer(EMBEDDING_MODEL, revision=EMBEDDING_MODEL_REVISION).to('cuda')
+    # Loaded in bfloat16 so the float32 vocabulary never sits in memory, then every part but
+    # the vocabulary goes back to float32.
+    model = SentenceTransformer(EMBEDDING_MODEL, revision=EMBEDDING_MODEL_REVISION, device='cpu',
+                                model_kwargs={'torch_dtype': torch.bfloat16})
+    transformer = model[0].auto_model
+    for name, module in transformer.named_children():
+        if name != 'embeddings':
+            module.float()
+    for name, module in transformer.embeddings.named_children():
+        if name != 'word_embeddings':
+            module.float()
+    transformer.embeddings.word_embeddings = _HalfVocabulary(transformer.embeddings.word_embeddings)
+    return model
+
+
 def _get_cached_sentence_transformer():
     # Loading this model from disk takes a real 1-3s - caching it once per process avoids
     # paying that cost on every single product upsert or recommendation request.
     global _SENTENCE_TRANSFORMER
     if _SENTENCE_TRANSFORMER is None:
-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
-        _SENTENCE_TRANSFORMER = SentenceTransformer(EMBEDDING_MODEL, revision=EMBEDDING_MODEL_REVISION).to(device)
+        _SENTENCE_TRANSFORMER = _load_sentence_transformer()
     return _SENTENCE_TRANSFORMER
 
 

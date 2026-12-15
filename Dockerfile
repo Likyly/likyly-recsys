@@ -46,6 +46,10 @@ COPY . /srv
 EXPOSE 6061
 
 ENV PATH="/srv/venv-docker/bin:$PATH"
+# The text model (granite-embedding-107m-multilingual, ~430 MB) is kept on the model volume
+# (recsys_model_data, mounted on /srv/model): in the container it would be downloaded again
+# after every deploy.
+ENV HF_HOME=/srv/model/huggingface
 
 WORKDIR /srv/application/api
 CMD ["/srv/venv-docker/bin/python", "app.py"]
