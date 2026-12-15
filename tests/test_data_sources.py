@@ -231,7 +231,7 @@ def test_incremental_sync_rejected_for_full_only_types(http, tenant):
 
 
 def test_woocommerce_and_webhook_sources_cannot_be_synced_directly(http, tenant):
-    for type_, config in [("woocommerce", {}), ("webhook", {})]:
+    for type_, config in [("woocommerce", {}), ("prestashop", {}), ("webhook", {})]:
         created = http.post("/data-sources", headers=tenant.secret, json={
             "name": type_, "type": type_, "product_type": f"push-{type_}", "config": config,
         }).json()

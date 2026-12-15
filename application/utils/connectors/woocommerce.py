@@ -24,6 +24,7 @@ from typing import Any
 
 import requests
 
+from . import safe_http
 from .base import Connector, ConnectionTestResult, ConnectorError, NormalizedItem, PreviewResult
 from .field_mapping import apply_mapping, detected_fields, suggest_mapping
 

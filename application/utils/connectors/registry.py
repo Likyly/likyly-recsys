@@ -11,6 +11,7 @@ from typing import Optional, Type
 from .base import Connector
 from .csv_file import CsvUploadConnector, RemoteFileConnector, RemoteJsonConnector, uploaded_file_path
 from .magento import MagentoConnector
+from .prestashop import PrestaShopConnector
 from .rest_api import RestApiConnector
 from .shopify import ShopifyConnector
 from .webhook import WebhookConnector
@@ -71,6 +72,16 @@ SOURCE_TYPES: dict[str, SourceTypeInfo] = {
             "events) - this source reports on that activity rather than pulling separately."
         ),
         connector_class=WooCommerceConnector, supports_incremental=False, requires_credentials=False,
+        fixed_sync_mode="push",
+    ),
+    "prestashop": SourceTypeInfo(
+        id="prestashop", label="PrestaShop",
+        description=(
+            "Reports on the LIKYLY module for PrestaShop, which sends the catalog itself (every "
+            "product saved, deleted or whose stock changes) - this source shows that activity "
+            "rather than pulling separately."
+        ),
+        connector_class=PrestaShopConnector, supports_incremental=False, requires_credentials=False,
         fixed_sync_mode="push",
     ),
     "webhook": SourceTypeInfo(

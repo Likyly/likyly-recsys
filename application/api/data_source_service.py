@@ -17,7 +17,7 @@ if _utils_dir not in sys.path:
 import crypto  # noqa: E402
 import db  # noqa: E402
 from connectors import SOURCE_TYPES, build_connector, get_source_type  # noqa: E402
-from connectors import magento, shopify, woocommerce  # noqa: E402
+from connectors import magento, prestashop, shopify, woocommerce  # noqa: E402
 from connectors.field_mapping import NORMALIZED_FIELDS, apply_mapping, field_paths  # noqa: E402
 from db import hash_api_key  # noqa: E402
 from sync_engine import SyncEngine  # noqa: E402
@@ -263,6 +263,7 @@ def save_field_mapping(client_id: int, data_source_id: int, mapping: dict[str, A
 # What these connectors read when the mapping says nothing else (their normalize_item merges it under).
 _DEFAULT_MAPPINGS: dict[str, dict[str, Any]] = {
     "shopify": shopify.DEFAULT_MAPPING, "magento": magento.DEFAULT_MAPPING, "woocommerce": woocommerce.DEFAULT_MAPPING,
+    "prestashop": prestashop.DEFAULT_MAPPING,
 }
 # The plans that choose, in the console, what LIKYLY reads in each product.
 CHARACTERISTICS_PLANS = frozenset({db.PLAN_PRO, db.PLAN_UNLIMITED})

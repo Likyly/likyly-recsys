@@ -3234,7 +3234,7 @@
                 "type": "null"
               }
             ],
-            "description": "'full' or 'incremental' - defaults to 'incremental' if the type supports it, else 'full'. Ignored (forced) for push-mode types (woocommerce, webhook).",
+            "description": "'full' or 'incremental' - defaults to 'incremental' if the type supports it, else 'full'. Ignored (forced) for push-mode types (woocommerce, prestashop, webhook).",
             "title": "Sync Mode"
           },
           "type": {
@@ -3338,7 +3338,7 @@
                 "type": "null"
               }
             ],
-            "description": "Only present for push-mode types (woocommerce, webhook) - shown once, configure the upstream system with it.",
+            "description": "Only present for push-mode types (woocommerce, prestashop, webhook) - shown once, configure the upstream system with it.",
             "title": "Push Secret"
           },
           "schedule": {
@@ -13097,7 +13097,7 @@
     },
     "/clients/me/data-sources/{data_source_id}/push-secret/rotate": {
       "post": {
-        "description": "Supabase-session-gated mirror of POST /data-sources/{id}/push-secret/rotate - push\nsources (webhook, woocommerce) only. The new secret is returned once; the old one stops\nworking immediately.",
+        "description": "Supabase-session-gated mirror of POST /data-sources/{id}/push-secret/rotate - push\nsources (webhook, woocommerce, prestashop) only. The new secret is returned once; the old one stops\nworking immediately.",
         "operationId": "rotate_my_push_secret",
         "parameters": [
           {
@@ -19634,7 +19634,7 @@
     },
     "/data-sources/{data_source_id}/push-secret/rotate": {
       "post": {
-        "description": "Only for push-mode sources (woocommerce, webhook) - invalidates the current push\nsecret and issues a new one; reconfigure the upstream system's webhook with it.",
+        "description": "Only for push-mode sources (woocommerce, prestashop, webhook) - invalidates the current push\nsecret and issues a new one; reconfigure the upstream system's webhook with it.",
         "operationId": "rotate_push_secret",
         "parameters": [
           {

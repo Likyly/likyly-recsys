@@ -1463,7 +1463,7 @@ async def delete_my_data_source(data_source_id: int, supabase_user_id: str = Dep
 @app.post("/clients/me/data-sources/{data_source_id}/push-secret/rotate", tags=["selfServiceClient"], response_model=PushSecretIssued, summary="Rotate a push source's shared secret", responses=_errors(401, 404, 422))
 async def rotate_my_push_secret(data_source_id: int, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
     """Supabase-session-gated mirror of POST /data-sources/{id}/push-secret/rotate - push
-    sources (webhook, woocommerce) only. The new secret is returned once; the old one stops
+    sources (webhook, woocommerce, prestashop) only. The new secret is returned once; the old one stops
     working immediately."""
     client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
     try:

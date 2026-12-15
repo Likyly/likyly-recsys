@@ -243,7 +243,7 @@ def get_catalog_stats(data_source_id: int, client_id: int = Depends(require_scop
 
 @router.post("/{data_source_id}/push-secret/rotate", response_model=PushSecretIssued, summary="Rotate a push source's shared secret", responses=_errors(401, 403, 404, 422))
 def rotate_push_secret(data_source_id: int, client_id: int = Depends(require_scope("sources:write"))):
-    """Only for push-mode sources (woocommerce, webhook) - invalidates the current push
+    """Only for push-mode sources (woocommerce, prestashop, webhook) - invalidates the current push
     secret and issues a new one; reconfigure the upstream system's webhook with it."""
     try:
         secret = service.rotate_push_secret(client_id, data_source_id)

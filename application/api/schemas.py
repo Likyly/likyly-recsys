@@ -1163,7 +1163,7 @@ class DataSourceCreate(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict, description="Non-secret settings - shape depends on `type` (see docs/data-sources.md).")
     credentials: Optional[dict[str, Any]] = Field(default=None, description="Secrets (access tokens, API keys) - encrypted at rest, never returned by any endpoint.")
     field_mapping: Optional[dict[str, Any]] = Field(default=None, description="Can be set later via PUT .../field-mapping instead.")
-    sync_mode: Optional[str] = Field(default=None, description="'full' or 'incremental' - defaults to 'incremental' if the type supports it, else 'full'. Ignored (forced) for push-mode types (woocommerce, webhook).")
+    sync_mode: Optional[str] = Field(default=None, description="'full' or 'incremental' - defaults to 'incremental' if the type supports it, else 'full'. Ignored (forced) for push-mode types (woocommerce, prestashop, webhook).")
     schedule: Optional[str] = Field(default=None, description="Reserved for a future scheduler - manual sync only for now regardless of this value.")
 
 
@@ -1204,7 +1204,7 @@ class DataSource(BaseModel):
 
 
 class DataSourceCreated(DataSource):
-    push_secret: Optional[str] = Field(default=None, description="Only present for push-mode types (woocommerce, webhook) - shown once, configure the upstream system with it.")
+    push_secret: Optional[str] = Field(default=None, description="Only present for push-mode types (woocommerce, prestashop, webhook) - shown once, configure the upstream system with it.")
 
 
 class ConnectionTestRequest(BaseModel):
