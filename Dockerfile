@@ -1,15 +1,10 @@
 FROM python:3.11-slim-bookworm
 
-# Debian's security fixes published since the base image was built. The deploy passes the
-# ISO week (deploy.yml), so the build cache can't keep an old layer for more than a week.
 # No compiler, git or curl: every dependency installs from a wheel, nothing calls them at
 # runtime, and each one only added packages to patch (build-essential brought linux-libc-dev,
 # 2 of the critical CVEs on 2026-12-15). libgomp1: OpenMP runtime that implicit's ALS loads
 # (it used to come with build-essential).
-ARG APT_REFRESH=manual
-RUN echo "apt refresh: $APT_REFRESH" \
-    && apt-get update \
-    && apt-get upgrade -y \
+RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
@@ -35,6 +30,16 @@ RUN /srv/venv-docker/bin/pip install --no-cache-dir torch==2.15.0 --index-url ht
 RUN /srv/venv-docker/bin/pip install --no-cache-dir --upgrade pip
 RUN /srv/venv-docker/bin/pip install -r requirements.txt --no-cache-dir
 
+# Debian's security fixes published since the base image was built. The deploy passes the
+# ISO week (deploy.yml), so the build cache can't keep an old layer for more than a week.
+# After the Python layers on purpose: a new week rebuilds this small layer only, not the
+# 1.8 GB of torch and requirements (the droplet's disk has to hold both images during a pull).
+ARG APT_REFRESH=manual
+RUN echo "apt refresh: $APT_REFRESH" \
+    && apt-get update \
+    && apt-get upgrade -y \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY . /srv
 
