@@ -53,8 +53,11 @@ logger = logging.getLogger(__name__)
 # dimension. Multilingual (12 languages, French and English included; Apache 2.0): the one
 # before, all-MiniLM-L12-v2, only knew English. Changing it: embedding_refresh.py recomputes
 # the stored vectors at the next start (another dimension also needs a migration).
-EMBEDDING_MODEL = "ibm-granite/granite-embedding-107m-multilingual"
-EMBEDDING_MODEL_REVISION = "d6cffd338414d6a1c1f5decfad5fec62eebc90d5"
+# 2026-12-15: back to all-MiniLM-L12-v2. granite-embedding-107m-multilingual (even at ~464 MB
+# with its vocabulary in bfloat16) saturated the 2 GB droplet while it recomputed the catalogs:
+# the site and SSH stopped answering. Granite comes back on a droplet with more RAM.
+EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L12-v2"
+EMBEDDING_MODEL_REVISION = None
 EMBEDDING_DIM = 384
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
