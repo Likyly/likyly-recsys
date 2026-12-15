@@ -62,10 +62,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Changes every ISO week: the Dockerfile's apt-get upgrade layer (and everything after it)
+      # is rebuilt instead of coming from the cache, so Debian's fixes reach production.
+      - name: Week of the build
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
       - name: Build the image once (loaded for the tests, pushed as the commit's tag)
         uses: docker/build-push-action@v6
         with:
           context: .
+          pull: true
+          build-args: APT_REFRESH=${{ steps.week.outputs.week }}
           load: true
           push: true
           tags: ${{ env.IMAGE }}:${{ github.sha }}
