@@ -1,16 +1,25 @@
 FROM python:3.11-slim-bookworm
 
-RUN apt update && apt install -y \
-    git \
-    build-essential \
-    python3-dev \
-    python3-pip \
-    python3-wheel \
-    python3-setuptools \
-    curl \
-    && apt clean \
+# Debian's security fixes published since the base image was built. The deploy passes the
+# ISO week (deploy.yml), so the build cache can't keep an old layer for more than a week.
+# No compiler, git or curl: every dependency installs from a wheel, nothing calls them at
+# runtime, and each one only added packages to patch (build-essential brought linux-libc-dev,
+# 2 of the critical CVEs on 2026-12-15). libgomp1: OpenMP runtime that implicit's ALS loads
+# (it used to come with build-essential).
+ARG APT_REFRESH=manual
+RUN echo "apt refresh: $APT_REFRESH" \
+    && apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+# The image's own Python (not the venv) ships an old setuptools whose vendored wheel and
+# jaraco.context have known CVEs.
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
+
+# mlflow-skinny imports GitPython, which looks for a git binary: stay quiet without one.
+ENV GIT_PYTHON_REFRESH=quiet
 
 WORKDIR /srv
 COPY requirements.txt /srv/

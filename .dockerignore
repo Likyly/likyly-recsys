@@ -26,3 +26,7 @@ coverage.xml
 .mypy_cache
 .pytest_cache
 .hypothesis
+
+# Never in the API image: local Node folders (the demo storefront in examples/ carried Next.js CVEs).
+node_modules
+examples
