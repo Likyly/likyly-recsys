@@ -180,3 +180,27 @@ def test_the_generic_event_route_remains_and_batch_is_documented(spec):
 def test_docs_page_and_schema_endpoints_are_served(http):
     assert http.get("/docs").status_code == 200
     assert http.get("/openapi.json").status_code == 200
+
+
+def test_every_answer_has_the_closed_security_headers(http):
+    for path in ("/", "/openapi.json", "/pixel/shopify.js", "/no-such-route"):
+        response = http.get(path)
+        assert response.headers["content-security-policy"] == "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", path
+        assert response.headers["x-content-type-options"] == "nosniff", path
+        assert response.headers["x-frame-options"] == "DENY", path
+        assert response.headers["referrer-policy"] == "no-referrer", path
+        assert "max-age=" in response.headers["strict-transport-security"], path
+    # The shops' pages load the pixel from their own origin: no Cross-Origin-Resource-Policy.
+    assert "cross-origin-resource-policy" not in http.get("/pixel/shopify.js").headers
+
+
+def test_docs_page_has_its_own_policy_and_a_pinned_scalar(http):
+    response = http.get("/docs")
+    csp = response.headers["content-security-policy"]
+    assert "script-src https://cdn.jsdelivr.net/npm/@scalar/api-reference@" in csp and "frame-ancestors 'none'" in csp
+    assert "connect-src 'self'" in csp and "scalar.com" not in csp
+    assert 'integrity="sha384-' in response.text and "@scalar/api-reference@" in response.text
+    # The script's version in the page is the one the policy allows.
+    version = response.text.split("@scalar/api-reference@")[1].split("/")[0]
+    assert f"@scalar/api-reference@{version}/" in csp
+    assert response.headers["x-content-type-options"] == "nosniff"

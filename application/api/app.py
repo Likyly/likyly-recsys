@@ -830,14 +830,31 @@ _SCALAR_HTML = """<!doctype html>
   </head>
   <body>
     <script id="api-reference" data-url="/openapi.json"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.1/dist/browser/standalone.js"
+            integrity="sha384-/+P8jAh6vXrxoFm7hw4aezGHEyd1vRk5Q6zlQPwIkx+pM359uX7HyU9Js/ZnaqQb"
+            crossorigin="anonymous"></script>
   </body>
 </html>"""
+# Scalar is pinned with its hash (integrity above): the CDN can't hand this page another
+# script. To update: the new version's dist/browser/standalone.js, its sha384, and the path
+# in script-src below.
+# style-src 'unsafe-inline': Scalar injects its styles into the page. connect-src 'self':
+# openapi.json and "Try it" on this API - Scalar's proxy and account (*.scalar.com) stay out.
+_SCALAR_CSP = (
+    "default-src 'none'; "
+    "script-src https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.1/; "
+    "style-src 'unsafe-inline'; "
+    "img-src 'self' data: https:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "worker-src blob:; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+)
 
 
 @app.get("/docs", summary="Interactive API reference (Scalar)", include_in_schema=False)
 async def api_reference():
-    return HTMLResponse(_SCALAR_HTML)
+    return HTMLResponse(_SCALAR_HTML, headers={"Content-Security-Policy": _SCALAR_CSP})
 
 # An account can own several workspaces - every /clients/me/* route below (except POST
 # /clients/me itself, which bootstraps the very first one and has nothing to select yet)
@@ -3441,6 +3458,27 @@ async def metrics():
     client identity to authenticate as). Restrict actual network access to this path at
     the reverse-proxy/firewall level in production, not here."""
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+# Every answer of this API is JSON, a CSV, a PDF, a script or a redirect - the one page is /docs,
+# which sets its own policy. A closed default, so an answer opened in a browser can't load or run
+# anything, be framed, or be read as another type. setdefault: a route's own header wins.
+# No Cross-Origin-Resource-Policy: shops' pages load /pixel/shopify.js from their own origin.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Strict-Transport-Security": "max-age=31536000",
+}
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
 
 
 @app.middleware("http")
