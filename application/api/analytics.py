@@ -22,12 +22,14 @@ if _utils_dir not in sys.path:
     sys.path.insert(0, _utils_dir)
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Security  # noqa: E402
+from fastapi.responses import Response  # noqa: E402
 
 import db  # noqa: E402
 from schemas import (  # noqa: E402
     AnalyticsItemsOut, AnalyticsKeyDetailOut, AnalyticsKeySummaryOut, AnalyticsPlacementsOut,
-    AnalyticsPlanOut, ErrorResponse,
+    AnalyticsPlanOut, AnalyticsReportOut, ErrorResponse,
 )
+import performance_report  # noqa: E402
 import scoped_auth  # noqa: E402
 from scoped_auth import api_key_header, require_scope  # noqa: E402
 
@@ -77,6 +79,7 @@ def _errors(*codes: int) -> dict:
     docs = {
         401: "Missing or invalid X-API-Key.",
         403: "The key can't read analytics (the public key, or a developer key without `analytics:read`), or this plan doesn't include this data.",
+        404: "No such catalog in this workspace.",
         422: "A query parameter is malformed (dates are YYYY-MM-DD).",
     }
     return {code: {"model": ErrorResponse, "description": docs[code]} for code in codes}
@@ -186,3 +189,51 @@ def analytics_plan(client_id: int = Depends(require_scope(SCOPE)), api_key: Opti
             else {"kind": "secret"}
         ),
     }
+
+
+@router.get("/report", response_model=AnalyticsReportOut, summary="Performance report, with a PDF link", responses=_errors(401, 403, 404, 422))
+def analytics_report(
+    start: Optional[date] = START, end: Optional[date] = END,
+    catalog: Optional[str] = Query(None, max_length=120, description="One catalog (its name, `data_product_type` elsewhere). Omit for every catalog of the workspace, one section each."),
+    lang: str = Query("en", pattern="^(fr|en)$", description="Language of the PDF: `fr` or `en`."),
+    client_id: int = Depends(require_scope(SCOPE)),
+):
+    """The recommendations' performance over the window - products seen, clicks, click-through
+    rate, per catalog, per block and per item (the five most clicked), then the purchases and
+    revenue attributed to them where there are some - and `pdf_url`, the same report as an A4 PDF
+    that opens without a key for 7 days (rotating the secret key cuts it). Window: last 30 days by
+    default, clamped to the plan."""
+    try:
+        report = performance_report.build_report(client_id, start, end, catalog, lang)
+    except performance_report.ReportError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    url, expires = performance_report.report_link(client_id, report)
+    return {**report, "pdf_url": url, "pdf_expires_at": expires}
+
+
+@router.get(
+    "/report/pdf/{token}", summary="Performance report as a PDF (signed link)", response_class=Response,
+    responses={
+        200: {"content": {"application/pdf": {}}, "description": "The report, as an A4 PDF."},
+        404: {"model": ErrorResponse, "description": "The link is not one LIKYLY made, or its workspace's secret key was rotated since."},
+        410: {"model": ErrorResponse, "description": "The link has expired: ask for the report again."},
+        422: {"model": ErrorResponse, "description": "Malformed link."},
+    },
+)
+def analytics_report_pdf(token: str):
+    """The PDF behind a `pdf_url` of GET /analytics/report: no key needed, the link is signed for
+    one workspace, catalog, window and language and works for 7 days. The figures are read
+    again at each download, for that same window."""
+    status, payload = performance_report.read_link(token)
+    if status == "expired":
+        raise HTTPException(status_code=410, detail="This report link has expired. Ask for the report again to get a new one.")
+    if payload is None:
+        raise HTTPException(status_code=404, detail="Unknown report link.")
+    try:
+        report = performance_report.report_for_link(payload)
+    except performance_report.ReportError:
+        raise HTTPException(status_code=404, detail="This report's catalog no longer exists.")
+    return Response(
+        content=performance_report.build_pdf(report), media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{performance_report.pdf_filename(report)}"', "Cache-Control": "private, no-store"},
+    )

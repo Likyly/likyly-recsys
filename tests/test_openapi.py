@@ -70,7 +70,9 @@ def test_security_is_declared_for_every_protected_operation(spec):
     # deliberately carries neither security scheme.
     # Same for the Shopify app's claim of a one-click connection: the app's own secret
     # (X-Likyly-App-Secret), before it has any key of the workspace.
-    no_api_key = {"/data-sources/{data_source_id}/push", "/integrations/shopify/claim"}
+    # And the performance report's PDF: a link signed for one workspace and window (see
+    # performance_report.py), meant to be opened from a chat or an email, without a key.
+    no_api_key = {"/data-sources/{data_source_id}/push", "/integrations/shopify/claim", "/analytics/report/pdf/{token}"}
     for path, method, operation in operations(spec):
         if path in ("/openapi.json", "/docs") or path in no_api_key:
             continue

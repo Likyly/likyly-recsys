@@ -1806,6 +1806,371 @@
         "title": "AnalyticsPlanOut",
         "type": "object"
       },
+      "AnalyticsReportCatalog": {
+        "description": "One catalog's figures over the window.",
+        "properties": {
+          "catalog": {
+            "description": "The catalog's name (`data_product_type` elsewhere in this API).",
+            "examples": [
+              "shop"
+            ],
+            "title": "Catalog",
+            "type": "string"
+          },
+          "clicks": {
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "ctr": {
+            "description": "clicks / impressions (0 when there was no impression).",
+            "title": "Ctr",
+            "type": "number"
+          },
+          "impressions": {
+            "description": "`impression` events: products seen in the blocks.",
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "label": {
+            "description": "What the console calls it (its name when it has no label).",
+            "examples": [
+              "Boutique"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "placements": {
+            "description": "Its blocks with activity in the window, most clicked first.",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsReportPlacement"
+            },
+            "title": "Placements",
+            "type": "array"
+          },
+          "purchases": {
+            "description": "Purchases carrying a `recommendation_id` (0 for a catalog that sells nothing).",
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "recommendations_served": {
+            "title": "Recommendations Served",
+            "type": "integer"
+          },
+          "revenue": {
+            "description": "Sum of `properties.price` x `quantity` of those purchases.",
+            "title": "Revenue",
+            "type": "number"
+          },
+          "top_items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AnalyticsReportItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its five most clicked items when recommended. null when the plan doesn't include top items.",
+            "title": "Top Items"
+          }
+        },
+        "required": [
+          "catalog",
+          "label",
+          "recommendations_served",
+          "impressions",
+          "clicks",
+          "ctr",
+          "purchases",
+          "revenue",
+          "placements"
+        ],
+        "title": "AnalyticsReportCatalog",
+        "type": "object"
+      },
+      "AnalyticsReportItem": {
+        "description": "One of the catalog's items recommendations worked best on.",
+        "properties": {
+          "clicks": {
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "ctr": {
+            "title": "Ctr",
+            "type": "number"
+          },
+          "impressions": {
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "purchases": {
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "recommended": {
+            "title": "Recommended",
+            "type": "integer"
+          },
+          "revenue": {
+            "title": "Revenue",
+            "type": "number"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "item_id",
+          "recommended",
+          "impressions",
+          "clicks",
+          "ctr",
+          "purchases",
+          "revenue"
+        ],
+        "title": "AnalyticsReportItem",
+        "type": "object"
+      },
+      "AnalyticsReportOut": {
+        "description": "The performance report: the whole workspace (one section per catalog) or one catalog, and\na link to the same report as a PDF.",
+        "properties": {
+          "catalog": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The catalog asked for; null for every catalog of the workspace.",
+            "title": "Catalog"
+          },
+          "catalogs": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsReportCatalog"
+            },
+            "title": "Catalogs",
+            "type": "array"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Currency of the revenue figures, when the attributed purchases all send the same one.",
+            "title": "Currency"
+          },
+          "end": {
+            "description": "Last day included (YYYY-MM-DD, UTC).",
+            "examples": [
+              "2026-11-08"
+            ],
+            "title": "End",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "fr",
+              "en"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "max_window_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Longest window this plan may request (`null` = no cap). A longer request is shortened from its start.",
+            "examples": [
+              7
+            ],
+            "title": "Max Window Days"
+          },
+          "pdf_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf Expires At"
+          },
+          "pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same report as a PDF (A4). Works without a key until `pdf_expires_at` - anyone holding it can open it, so share it like the report itself. null when the workspace has no secret key to sign it with.",
+            "title": "Pdf Url"
+          },
+          "plan": {
+            "description": "The account's plan: `free`, `pro` or `unlimited`.",
+            "examples": [
+              "free"
+            ],
+            "title": "Plan",
+            "type": "string"
+          },
+          "start": {
+            "description": "First day included (YYYY-MM-DD, UTC).",
+            "examples": [
+              "2026-11-02"
+            ],
+            "title": "Start",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/AnalyticsReportTotals"
+          },
+          "window_days": {
+            "description": "Number of days in [start, end], both included.",
+            "examples": [
+              7
+            ],
+            "title": "Window Days",
+            "type": "integer"
+          },
+          "workspace": {
+            "description": "The workspace's name, as the report shows it.",
+            "title": "Workspace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "plan",
+          "window_days",
+          "workspace",
+          "language",
+          "totals",
+          "catalogs"
+        ],
+        "title": "AnalyticsReportOut",
+        "type": "object"
+      },
+      "AnalyticsReportPlacement": {
+        "description": "One block of the catalog, with the name it was given.",
+        "properties": {
+          "clicks": {
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "ctr": {
+            "title": "Ctr",
+            "type": "number"
+          },
+          "impressions": {
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The placement's name (its slug when it has none).",
+            "title": "Name",
+            "type": "string"
+          },
+          "placement": {
+            "title": "Placement",
+            "type": "string"
+          },
+          "purchases": {
+            "description": "Purchases attributed to a recommendation of this placement.",
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "recommendations_served": {
+            "title": "Recommendations Served",
+            "type": "integer"
+          },
+          "revenue": {
+            "description": "Sum of `properties.price` x `quantity` of those purchases (currency as sent in your events).",
+            "title": "Revenue",
+            "type": "number"
+          }
+        },
+        "required": [
+          "placement",
+          "recommendations_served",
+          "impressions",
+          "clicks",
+          "ctr",
+          "purchases",
+          "revenue",
+          "name"
+        ],
+        "title": "AnalyticsReportPlacement",
+        "type": "object"
+      },
+      "AnalyticsReportTotals": {
+        "properties": {
+          "clicks": {
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "ctr": {
+            "title": "Ctr",
+            "type": "number"
+          },
+          "impressions": {
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "purchases": {
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "recommendations_served": {
+            "title": "Recommendations Served",
+            "type": "integer"
+          },
+          "revenue": {
+            "title": "Revenue",
+            "type": "number"
+          }
+        },
+        "required": [
+          "recommendations_served",
+          "impressions",
+          "clicks",
+          "ctr",
+          "purchases",
+          "revenue"
+        ],
+        "title": "AnalyticsReportTotals",
+        "type": "object"
+      },
       "AnalyticsRevenue": {
         "properties": {
           "confirmed_purchases": {
@@ -11681,6 +12046,205 @@
           "analytics"
         ],
         "x-required-key": "scope:analytics:read"
+      }
+    },
+    "/analytics/report": {
+      "get": {
+        "description": "The recommendations' performance over the window - products seen, clicks, click-through\nrate, per catalog, per block and per item (the five most clicked), then the purchases and\nrevenue attributed to them where there are some - and `pdf_url`, the same report as an A4 PDF\nthat opens without a key for 7 days (rotating the secret key cuts it). Window: last 30 days by\ndefault, clamped to the plan.",
+        "operationId": "analytics_report",
+        "parameters": [
+          {
+            "description": "First day included (YYYY-MM-DD, UTC). Defaults to the window's default length before `end`; moved forward when the span exceeds the plan's cap.",
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day included (YYYY-MM-DD, UTC). Defaults to the window's default length before `end`; moved forward when the span exceeds the plan's cap.",
+              "title": "Start"
+            }
+          },
+          {
+            "description": "Last day included (YYYY-MM-DD, UTC). Defaults to today.",
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day included (YYYY-MM-DD, UTC). Defaults to today.",
+              "title": "End"
+            }
+          },
+          {
+            "description": "One catalog (its name, `data_product_type` elsewhere). Omit for every catalog of the workspace, one section each.",
+            "in": "query",
+            "name": "catalog",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One catalog (its name, `data_product_type` elsewhere). Omit for every catalog of the workspace, one section each.",
+              "title": "Catalog"
+            }
+          },
+          {
+            "description": "Language of the PDF: `fr` or `en`.",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "en",
+              "description": "Language of the PDF: `fr` or `en`.",
+              "pattern": "^(fr|en)$",
+              "title": "Lang",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsReportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid X-API-Key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The key can't read analytics (the public key, or a developer key without `analytics:read`), or this plan doesn't include this data."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such catalog in this workspace."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A query parameter is malformed (dates are YYYY-MM-DD)."
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Performance report, with a PDF link",
+        "tags": [
+          "analytics"
+        ],
+        "x-required-key": "scope:analytics:read"
+      }
+    },
+    "/analytics/report/pdf/{token}": {
+      "get": {
+        "description": "The PDF behind a `pdf_url` of GET /analytics/report: no key needed, the link is signed for\none workspace, catalog, window and language and works for 7 days. The figures are read\nagain at each download, for that same window.",
+        "operationId": "analytics_report_pdf",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "The report, as an A4 PDF."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The link is not one LIKYLY made, or its workspace's secret key was rotated since."
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The link has expired: ask for the report again."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed link."
+          }
+        },
+        "summary": "Performance report as a PDF (signed link)",
+        "tags": [
+          "analytics"
+        ]
       }
     },
     "/analytics/summary": {

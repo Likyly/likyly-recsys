@@ -1766,6 +1766,59 @@ class AnalyticsItemsOut(AnalyticsWindow):
     items: List[AnalyticsTopItem]
 
 
+class AnalyticsReportPlacement(AnalyticsPlacementPerformanceRow):
+    """One block of the catalog, with the name it was given."""
+    name: str = Field(description="The placement's name (its slug when it has none).")
+
+
+class AnalyticsReportItem(BaseModel):
+    """One of the catalog's items recommendations worked best on."""
+    item_id: str
+    title: Optional[str] = None
+    recommended: int
+    impressions: int
+    clicks: int
+    ctr: float
+    purchases: int
+    revenue: float
+
+
+class AnalyticsReportCatalog(BaseModel):
+    """One catalog's figures over the window."""
+    catalog: str = Field(description="The catalog's name (`data_product_type` elsewhere in this API).", examples=["shop"])
+    label: str = Field(description="What the console calls it (its name when it has no label).", examples=["Boutique"])
+    recommendations_served: int
+    impressions: int = Field(description="`impression` events: products seen in the blocks.")
+    clicks: int
+    ctr: float = Field(description="clicks / impressions (0 when there was no impression).")
+    purchases: int = Field(description="Purchases carrying a `recommendation_id` (0 for a catalog that sells nothing).")
+    revenue: float = Field(description="Sum of `properties.price` x `quantity` of those purchases.")
+    placements: List[AnalyticsReportPlacement] = Field(description="Its blocks with activity in the window, most clicked first.")
+    top_items: Optional[List[AnalyticsReportItem]] = Field(default=None, description="Its five most clicked items when recommended. null when the plan doesn't include top items.")
+
+
+class AnalyticsReportTotals(BaseModel):
+    recommendations_served: int
+    impressions: int
+    clicks: int
+    ctr: float
+    purchases: int
+    revenue: float
+
+
+class AnalyticsReportOut(AnalyticsWindow):
+    """The performance report: the whole workspace (one section per catalog) or one catalog, and
+    a link to the same report as a PDF."""
+    workspace: str = Field(description="The workspace's name, as the report shows it.")
+    catalog: Optional[str] = Field(default=None, description="The catalog asked for; null for every catalog of the workspace.")
+    language: Literal["fr", "en"]
+    currency: Optional[str] = Field(default=None, description="Currency of the revenue figures, when the attributed purchases all send the same one.")
+    totals: AnalyticsReportTotals
+    catalogs: List[AnalyticsReportCatalog]
+    pdf_url: Optional[str] = Field(default=None, description="The same report as a PDF (A4). Works without a key until `pdf_expires_at` - anyone holding it can open it, so share it like the report itself. null when the workspace has no secret key to sign it with.")
+    pdf_expires_at: Optional[datetime] = None
+
+
 AnalyticsComparison.model_rebuild()
 AnalyticsDetailOut.model_rebuild()  # its top_items refers to AnalyticsTopItem, defined above
 

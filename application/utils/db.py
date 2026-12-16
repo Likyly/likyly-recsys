@@ -3898,6 +3898,46 @@ def recommendation_performance_by_placement_with_revenue(client_id: int, since, 
     return result
 
 
+def recommendation_performance_by_catalog(client_id: int, since, until) -> dict[str, dict[str, Any]]:
+    """catalog (product_type) -> the same figures as the summary and the placements, for that
+    catalog alone, in [since, until]: recommendations served, impressions, clicks, CTR, and the
+    purchases carrying a recommendation_id with their revenue (properties.price x quantity). What
+    the performance report (performance_report.py) shows per catalog. Three aggregate queries,
+    each filtered on client_id."""
+    params = {"client_id": client_id, "since": since, "until": until}
+    served_sql = text(
+        "SELECT r.product_type, COUNT(*) AS served FROM recommendations r "
+        "WHERE r.client_id = :client_id AND r.created_at >= :since AND r.created_at <= :until GROUP BY 1"
+    )
+    events_sql = text(
+        "SELECT i.product_type, "
+        "  COUNT(*) FILTER (WHERE i.event_type = 'impression') AS impressions, "
+        "  COUNT(*) FILTER (WHERE i.event_type = 'click') AS clicks "
+        "FROM interactions i WHERE i.client_id = :client_id AND i.occurred_at >= :since AND i.occurred_at <= :until "
+        "AND i.event_type IN ('impression', 'click') GROUP BY 1"
+    )
+    money_sql = text(
+        f"SELECT i.product_type, COUNT(*) AS purchases, COALESCE(SUM({_ATTRIBUTED_PRICE_SQL}), 0) AS revenue "
+        "FROM interactions i WHERE i.client_id = :client_id AND i.event_type = 'purchase' "
+        "AND i.recommendation_id IS NOT NULL AND i.occurred_at >= :since AND i.occurred_at <= :until GROUP BY 1"
+    )
+    with SessionLocal() as session:
+        served = {row.product_type: int(row.served) for row in session.execute(served_sql, params)}
+        events = {row.product_type: (int(row.impressions), int(row.clicks)) for row in session.execute(events_sql, params)}
+        money = {row.product_type: (int(row.purchases), round(float(row.revenue), 2)) for row in session.execute(money_sql, params)}
+    result = {}
+    for catalog in set(served) | set(events) | set(money):
+        if catalog is None:
+            continue
+        impressions, clicks = events.get(catalog, (0, 0))
+        purchases, revenue = money.get(catalog, (0, 0.0))
+        result[catalog] = {
+            "recommendations_served": served.get(catalog, 0), "impressions": impressions, "clicks": clicks,
+            "ctr": round(clicks / impressions, 4) if impressions else 0.0, "purchases": purchases, "revenue": revenue,
+        }
+    return result
+
+
 def recommendation_trend(client_id: int, since, until, placement: Optional[str] = None) -> list[dict[str, Any]]:
     """The day-by-day trend with money: one point per day that had any activity or any
     attributed purchase - served, impressions, clicks, CTR, plus purchases and revenue. What the
@@ -3945,13 +3985,15 @@ def recommendation_attributed_revenue_by_day(client_id: int, since, until, place
     }
 
 
-def recommendation_top_items(client_id: int, since, until, limit: int = 10) -> list[dict[str, Any]]:
+def recommendation_top_items(client_id: int, since, until, limit: int = 10, product_type: Optional[str] = None) -> list[dict[str, Any]]:
     """The items recommendations performed best on in [since, until], aggregated in the
     database: per (catalog, item), how many recommendation responses included it
     (`recommended`), and the impressions, clicks, purchases and revenue of events that carry a
     recommendation_id. Ordered by clicks, then purchases (then impressions, times recommended,
     item id - so the order is stable). `title` comes from the catalog when the item still
-    exists there. Every table is filtered on client_id."""
+    exists there. `product_type` narrows it to one catalog. Every table is filtered on client_id."""
+    catalog_events = " AND i.product_type = :product_type" if product_type is not None else ""
+    catalog_served = " AND r.product_type = :product_type" if product_type is not None else ""
     sql = text(
         "WITH events AS ("
         "  SELECT i.product_type, i.work_id,"
@@ -3963,6 +4005,7 @@ def recommendation_top_items(client_id: int, since, until, limit: int = 10) -> l
         "  WHERE i.client_id = :client_id AND i.recommendation_id IS NOT NULL"
         "    AND i.event_type IN ('impression', 'click', 'purchase')"
         "    AND i.occurred_at >= :since AND i.occurred_at <= :until"
+        f"{catalog_events}"
         "  GROUP BY i.product_type, i.work_id"
         "), ev AS ("
         "  SELECT e.*, COALESCE(m.external_id, e.work_id::text) AS item_id FROM events e"
@@ -3973,6 +4016,7 @@ def recommendation_top_items(client_id: int, since, until, limit: int = 10) -> l
         "  FROM recommendations r CROSS JOIN LATERAL jsonb_array_elements_text("
         "    CASE WHEN jsonb_typeof(r.item_ids) = 'array' THEN r.item_ids ELSE '[]'::jsonb END) AS x(item_id)"
         "  WHERE r.client_id = :client_id AND r.created_at >= :since AND r.created_at <= :until"
+        f"{catalog_served}"
         "  GROUP BY r.product_type, x.item_id"
         "), merged AS ("
         "  SELECT COALESCE(ev.product_type, s.product_type) AS product_type,"
@@ -3993,7 +4037,9 @@ def recommendation_top_items(client_id: int, since, until, limit: int = 10) -> l
         "   AND p.work_id = m2.internal_id"
         " ORDER BY top.clicks DESC, top.purchases DESC, top.impressions DESC, top.recommended DESC, top.item_id"
     )
-    params = {"client_id": client_id, "since": since, "until": until, "limit": limit, "kind": KIND_ITEM}
+    params: dict[str, Any] = {"client_id": client_id, "since": since, "until": until, "limit": limit, "kind": KIND_ITEM}
+    if product_type is not None:
+        params["product_type"] = product_type
     with SessionLocal() as session:
         rows = session.execute(sql, params).all()
     return [
