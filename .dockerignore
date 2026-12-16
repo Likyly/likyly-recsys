@@ -30,3 +30,6 @@ coverage.xml
 # Never in the API image: local Node folders (the demo storefront in examples/ carried Next.js CVEs).
 node_modules
 examples
+
+# The reduced text model, built by scripts/granite_fr_en/build.py (in the image: by the Dockerfile).
+embedding-models/

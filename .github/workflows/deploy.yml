@@ -243,6 +243,14 @@ jobs:
               depends_on: [recsys-redis]
               restart: unless-stopped
               logging: *default-logging
+              # At most 1 GB of RAM, 1.5 GB with swap. Seen with MiniLM: ~520 MB usually, 671 MB
+              # in the 99th percentile, 910 MB while recomputing every product after a restart
+              # (2026-12-15); the reduced Granite adds ~65 MB to that recompute. Past the cap the
+              # kernel kills the API alone and Docker restarts it: on 2026-12-15 an uncapped API
+              # pushed the 2 GB droplet into swap thrashing, and the site, SSH and deploys froze
+              # for an hour. Idle, most of it sits in swap, leaving the RAM to the other projects.
+              mem_limit: 1g
+              memswap_limit: 1536m
             # Shared by the API's processes (application/utils/shared_store.py). On a network of its
             # own with recsys-api only, never published. Capped for this 2 GB droplet: when full it
             # evicts the oldest cached answers (every one has a TTL), never the recommendation

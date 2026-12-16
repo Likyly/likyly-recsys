@@ -30,6 +30,14 @@ RUN /srv/venv-docker/bin/pip install --no-cache-dir torch==2.15.0 --index-url ht
 RUN /srv/venv-docker/bin/pip install --no-cache-dir --upgrade pip
 RUN /srv/venv-docker/bin/pip install -r requirements.txt --no-cache-dir
 
+# The text model: granite-embedding-107m-multilingual cut down to its French and English word
+# pieces (scripts/granite_fr_en/build.py, 129 MB), built here from the pinned revision. Before
+# the weekly apt layer, so a new week doesn't rebuild it. The full model's download (~430 MB)
+# stays out of the image.
+COPY scripts/granite_fr_en/build.py scripts/granite_fr_en/keep.json /srv/scripts/granite_fr_en/
+RUN HF_HOME=/tmp/hf /srv/venv-docker/bin/python /srv/scripts/granite_fr_en/build.py /srv/embedding-models/granite-fr-en \
+    && rm -rf /tmp/hf
+
 # Debian's security fixes published since the base image was built. The deploy passes the
 # ISO week (deploy.yml), so the build cache can't keep an old layer for more than a week.
 # After the Python layers on purpose: a new week rebuilds this small layer only, not the
@@ -46,9 +54,9 @@ COPY . /srv
 EXPOSE 6061
 
 ENV PATH="/srv/venv-docker/bin:$PATH"
-# The text model (granite-embedding-107m-multilingual, ~430 MB) is kept on the model volume
-# (recsys_model_data, mounted on /srv/model): in the container it would be downloaded again
-# after every deploy.
+# Anything downloaded from Hugging Face at runtime stays on the model volume (recsys_model_data,
+# mounted on /srv/model): in the container it would be downloaded again after every deploy.
+# The text model itself is in the image (/srv/embedding-models, above).
 ENV HF_HOME=/srv/model/huggingface
 
 WORKDIR /srv/application/api

@@ -80,18 +80,22 @@ def test_the_common_words_of_both_languages_are_left_out():
     assert {"the", "and", "le", "pour", "avec"} <= set(stopwords_terms)
 
 
-def test_the_vocabulary_is_halved_and_the_vectors_do_not_move():
-    """The token table in bfloat16 (memory of the 2 GB droplet), the layers in float32, and
-    vectors that match the plain float32 model."""
-    from sentence_transformers import SentenceTransformer
-
+def test_the_text_model_is_the_reduced_granite_at_256_tokens():
+    """French and English word pieces only (scripts/granite_fr_en), texts cut at 256 tokens
+    (memory of the 2 GB droplet), French and English words split into real pieces."""
     model = modelData._get_cached_sentence_transformer()
-    transformer = model[0].auto_model
-    assert transformer.embeddings.word_embeddings.weight.dtype == torch.bfloat16
-    assert all(p.dtype == torch.float32 for p in transformer.encoder.parameters())
+    assert model.max_seq_length == db.EMBEDDING_MAX_TOKENS == 256
+    assert model[0].auto_model.config.vocab_size == 57551
+    assert all(p.dtype == torch.float32 for p in model.parameters())
+    tokenizer = model.tokenizer
+    for text in ("Chaussure de running légère pour la route", "Lightweight road running shoe"):
+        assert tokenizer.unk_token_id not in tokenizer(text)["input_ids"]
 
-    texts = ["Chaussure de running légère pour route", "Roman policier à Paris", "Lightweight road running shoe"]
-    halved = model.encode(texts)  # compute_embeddings is faked in conftest
-    plain = SentenceTransformer(db.EMBEDDING_MODEL, revision=db.EMBEDDING_MODEL_REVISION, device="cpu").encode(texts)
-    cosine = (halved * plain).sum(1) / (np.linalg.norm(halved, axis=1) * np.linalg.norm(plain, axis=1))
-    assert cosine.min() > 0.999
+    texts = ["Chaussure de running légère pour route", "Lightweight road running shoe", "Roman policier à Paris"]
+    vectors = model.encode(texts, normalize_embeddings=True)  # compute_embeddings is faked in conftest
+    assert vectors.shape == (3, db.EMBEDDING_DIM)
+    similarity = vectors @ vectors.T
+    # Same meaning across languages closer than an unrelated text.
+    assert similarity[0, 1] > similarity[0, 2]
+    long_text = " ".join(["mot"] * 2000)
+    assert len(tokenizer(long_text, truncation=True, max_length=model.max_seq_length)["input_ids"]) == 256

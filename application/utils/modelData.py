@@ -24,7 +24,7 @@ from exploreData import get_data_users_purchases, get_data_users_page_views, get
 from db import (
     DEMO_CLIENT_ID, MANUAL, record_model_version, update_model_version_file_path,
     get_active_model_version, promote_model_version,
-    update_product_embedding, find_similar_by_embedding, EMBEDDING_MODEL, EMBEDDING_MODEL_REVISION,
+    update_product_embedding, find_similar_by_embedding, EMBEDDING_MODEL_PATH, EMBEDDING_MAX_TOKENS,
     fetch_all_interactions, fetch_interaction_totals, get_client_event_type_weights, EVENT_TIER_WEIGHTS, DEFAULT_EVENT_TIER,
     get_client_self_by_id, count_products_in_catalog,
 )
@@ -79,41 +79,11 @@ SEMANTIC_BLEND_WEIGHT = 0.5
 _SENTENCE_TRANSFORMER = None
 
 
-class _HalfVocabulary(torch.nn.Module):
-    """The token table kept in bfloat16, handed to the rest of the model in float32.
-
-    A multilingual model is mostly its vocabulary: in granite-embedding-107m-multilingual,
-    250,002 tokens x 384 = 96 M of its 106 M weights. In float32 the loaded model takes about
-    825 MB of RAM, too much for the 2 GB droplet. Looking up a row needs no arithmetic, so
-    halving that table costs nothing in speed, while the layers that compute stay in float32
-    (the droplet's CPU has no bfloat16 instructions: a fully bfloat16 model would be slower).
-    Measured on 256 texts: about 464 MB instead of 825, same speed, vectors at cosine >= 0.9999
-    from the float32 ones."""
-
-    def __init__(self, embedding):
-        super().__init__()
-        self.padding_idx = embedding.padding_idx
-        self.weight = torch.nn.Parameter(embedding.weight.detach().to(torch.bfloat16), requires_grad=False)
-
-    def forward(self, ids):
-        return torch.nn.functional.embedding(ids, self.weight, self.padding_idx).float()
-
-
 def _load_sentence_transformer():
-    if torch.cuda.is_available():
-        return SentenceTransformer(EMBEDDING_MODEL, revision=EMBEDDING_MODEL_REVISION).to('cuda')
-    # Loaded in bfloat16 so the float32 vocabulary never sits in memory, then every part but
-    # the vocabulary goes back to float32.
-    model = SentenceTransformer(EMBEDDING_MODEL, revision=EMBEDDING_MODEL_REVISION, device='cpu',
-                                model_kwargs={'torch_dtype': torch.bfloat16})
-    transformer = model[0].auto_model
-    for name, module in transformer.named_children():
-        if name != 'embeddings':
-            module.float()
-    for name, module in transformer.embeddings.named_children():
-        if name != 'word_embeddings':
-            module.float()
-    transformer.embeddings.word_embeddings = _HalfVocabulary(transformer.embeddings.word_embeddings)
+    # float32: the droplet's CPU has no bfloat16 instructions.
+    model = SentenceTransformer(EMBEDDING_MODEL_PATH, device='cuda' if torch.cuda.is_available() else 'cpu',
+                                model_kwargs={'dtype': torch.float32})
+    model.max_seq_length = EMBEDDING_MAX_TOKENS
     return model
 
 
@@ -136,7 +106,9 @@ def compute_embeddings(texts: list) -> list:
     importing a catalog."""
     if not texts:
         return []
-    return _get_cached_sentence_transformer().encode(texts).tolist()
+    # Batches of 16, as the background refresh: on long texts the reduced Granite peaks at
+    # ~335 MB instead of ~460 MB with the default 32, and is no slower (measured in the image).
+    return _get_cached_sentence_transformer().encode(texts, batch_size=16).tolist()
 
 
 def compute_and_store_product_embedding(client_id, product_type, work_id, title, description=None, genre_1=None):

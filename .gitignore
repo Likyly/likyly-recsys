@@ -21,3 +21,6 @@ mlflow_artifacts/
 .claude/settings.local.json
 node_modules/
 application/api/uploads/
+
+# The reduced text model, built by scripts/granite_fr_en/build.py (in the image: by the Dockerfile).
+embedding-models/

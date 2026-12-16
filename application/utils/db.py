@@ -50,14 +50,20 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 logger = logging.getLogger(__name__)
 
 # The model behind the semantic content embeddings (see modelData.compute_embedding), and its
-# dimension. Multilingual (12 languages, French and English included; Apache 2.0): the one
-# before, all-MiniLM-L12-v2, only knew English. Changing it: embedding_refresh.py recomputes
-# the stored vectors at the next start (another dimension also needs a migration).
-# 2026-12-15: back to all-MiniLM-L12-v2. granite-embedding-107m-multilingual (even at ~464 MB
-# with its vocabulary in bfloat16) saturated the 2 GB droplet while it recomputed the catalogs:
-# the site and SSH stopped answering. Granite comes back on a droplet with more RAM.
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L12-v2"
-EMBEDDING_MODEL_REVISION = None
+# dimension. granite-embedding-107m-multilingual (Apache 2.0) cut down to its French and English
+# word pieces (scripts/granite_fr_en: 57,551 of 250,002, same vectors, 129 MB): +11-12 % in
+# French over all-MiniLM-L12-v2, which only knew English, English about the same. Built into
+# the image (Dockerfile); locally: python scripts/granite_fr_en/build.py.
+# Changing it: embedding_refresh.py recomputes the stored vectors at the next start (another
+# dimension also needs a migration).
+# 2026-12-15: the full model, at 512 tokens, peaked at ~900 MB while it recomputed the catalogs
+# and froze the 2 GB droplet. Reduced and at 256 tokens: ~400 MB peak (MiniLM: ~300).
+EMBEDDING_MODEL = "granite-embedding-107m-multilingual-fr-en"  # stored with each vector
+EMBEDDING_MODEL_PATH = os.environ.get("EMBEDDING_MODEL_PATH") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "embedding-models", "granite-fr-en")
+# Longer texts are cut: the memory of one pass grows with the square of the length.
+# ~180-200 words, more than title + description + genre of almost every product.
+EMBEDDING_MAX_TOKENS = 256
 EMBEDDING_DIM = 384
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
