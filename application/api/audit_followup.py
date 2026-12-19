@@ -40,7 +40,7 @@ FOLLOWUP_SINCE: Optional[datetime] = datetime(2026, 12, 9, tzinfo=timezone.utc)
 CHECK_EVERY_SECONDS = 3600
 TEMPLATES = Path(__file__).resolve().parent / "email_templates"
 INTERNAL_DOMAINS = ("@likyly.com",)
-DISCORD_URL = "https://discord.gg/xKt6U69UU"
+DISCORD_URL = "https://www.likyly.com/discord"
 C = {"ink": "#071A3D", "blue": "#2F6BFF", "amber": "#F6A92A", "coral": "#FF5B72", "muted": "#5C6B82", "border": "#E3E9F2"}
 FONT = "Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
 UTM = "utm_source=audit&utm_medium=email&utm_campaign=audit_followup"

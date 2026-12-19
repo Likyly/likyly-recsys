@@ -57,6 +57,12 @@ GO_LIVE_LABELS = {
     "gt_3m": "Dans plus de 3 mois", "exploring": "Simple exploration",
 }
 SOLUTION_LABELS = {"none": "Aucune", "in_house": "Solution maison", "third_party": "Solution tierce"}
+OFFER_LABELS = {"pro": "Pro", "pro_assisted": "Pro accompagné", "unsure": "Pas encore décidé"}
+BILLING_LABELS = {"monthly": "Au mois", "yearly": "À l'année", "unsure": "Pas encore décidé"}
+CUSTOM_PLATFORM_LABELS = {
+    "shopify": "Boutique Shopify", "wordpress": "Site WordPress / WooCommerce", "prestashop": "Boutique PrestaShop",
+    "magento": "Boutique Magento", "code": "Dépôt de code du projet", "other": "Autre",
+}
 
 
 NOT_PROVIDED = "non renseigné"
@@ -72,9 +78,27 @@ def render_email(request_id: int, workspace: dict[str, Any], usage: dict[str, An
     def cap(used: int, limit: Optional[int]) -> str:
         return f"{used} / {limit}" if limit is not None else f"{used} (illimité)"
 
-    subject = f"[Likyly] Demande plan Pro - {form['company_name']} ({workspace['name']})"
+    offer, custom = form.get("offer") or "pro", bool(form.get("custom_development"))
+    if offer == "unsure":
+        asked = "développement sur mesure" if custom else "offre à définir"
+    else:
+        asked = f"plan {OFFER_LABELS[offer]}" + (" + sur mesure" if custom else "")
+    subject = f"[Likyly] Demande {asked} - {form['company_name']} ({workspace['name']})"
     lines = [
-        f"Nouvelle demande de passage au plan Pro (#{request_id})",
+        f"Nouvelle demande : {asked} (#{request_id})",
+        "",
+        "DEMANDE",
+        f"  Offre : {_label(OFFER_LABELS, offer)}",
+        f"  Paiement : {_label(BILLING_LABELS, form.get('billing_period'))}",
+        f"  Développement sur mesure : {'oui' if custom else 'non'}",
+    ]
+    if custom:
+        lines += [
+            f"  Où : {_label(CUSTOM_PLATFORM_LABELS, form.get('custom_platform'))}",
+            "  Projet :",
+            *(f"    {line}" for line in (form.get("custom_project") or NOT_PROVIDED).splitlines()),
+        ]
+    lines += [
         "",
         "COMPTE",
         f"  Workspace : {workspace.get('display_name') or '(nom non défini)'}",

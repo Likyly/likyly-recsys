@@ -143,7 +143,7 @@ def test_followup_without_an_account_invites_to_create_one_with_the_pdf(outbox):
     html = message.get_body(("html",)).get_content()
     text = message.get_body(("plain",)).get_content()
     assert "/login?mode=signup&amp;utm_source=audit" in html and "Créer mon compte" in html
-    assert "support@likyly.com" in html and "discord.gg/xKt6U69UU" in html and "discord.gg/xKt6U69UU" in text
+    assert "support@likyly.com" in html and "likyly.com/discord" in html and "likyly.com/discord" in text
     assert "Auto-recommandation" in html  # the checks to fix first
     assert "{{" not in html
     for part in (html, text, message["Subject"]):

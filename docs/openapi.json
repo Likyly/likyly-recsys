@@ -8882,6 +8882,23 @@
             "title": "Activity Sector",
             "type": "string"
           },
+          "billing_period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "monthly",
+                  "yearly",
+                  "unsure"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Monthly or yearly payment.",
+            "title": "Billing Period"
+          },
           "catalog_size": {
             "anyOf": [
               {
@@ -8955,6 +8972,45 @@
             ],
             "description": "What recommends products today.",
             "title": "Current Solution"
+          },
+          "custom_development": {
+            "default": false,
+            "description": "Also asks for a custom recommendation development, quoted separately.",
+            "title": "Custom Development",
+            "type": "boolean"
+          },
+          "custom_platform": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shopify",
+                  "wordpress",
+                  "prestashop",
+                  "magento",
+                  "code",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the custom development would be done.",
+            "title": "Custom Platform"
+          },
+          "custom_project": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to develop. Required with `custom_development`.",
+            "title": "Custom Project"
           },
           "go_live": {
             "anyOf": [
@@ -9042,6 +9098,17 @@
             ],
             "description": "Monthly visitors of the site or app.",
             "title": "Monthly Visitors"
+          },
+          "offer": {
+            "default": "pro",
+            "description": "The offer asked for: Pro, or Pro with the installation done together on a call.",
+            "enum": [
+              "pro",
+              "pro_assisted",
+              "unsure"
+            ],
+            "title": "Offer",
+            "type": "string"
           },
           "sync_frequency": {
             "anyOf": [

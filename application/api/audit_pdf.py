@@ -324,8 +324,8 @@ def _build(row: dict[str, Any], r: dict[str, Any]) -> bytearray:
         pdf.cell(0, 6, plain(url), link=url, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     pdf.ln(4)
-    pdf.para(t("Une question sur ce rapport, ou besoin d'aide pour l'installation ? support@likyly.com - Discord : discord.gg/xKt6U69UU",
-               "A question about this report, or help with the installation? support@likyly.com - Discord: discord.gg/xKt6U69UU"),
+    pdf.para(t("Une question sur ce rapport, ou besoin d'aide pour l'installation ? support@likyly.com - Discord : likyly.com/discord",
+               "A question about this report, or help with the installation? support@likyly.com - Discord: likyly.com/discord"),
              size=8.5, color=MUTED, height=4.4)
     return pdf.output()
 

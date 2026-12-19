@@ -122,6 +122,42 @@ def test_form_validation(http, account, mailbox):
     assert mailbox == []
 
 
+def test_the_offer_asked_for_is_in_the_email(http, account, mailbox):
+    """A form sent before the offers existed still asks for Pro."""
+    assert http.post("/clients/me/upgrade-request", json=valid_form()).status_code == 201
+    assert "Demande plan Pro - Acme Store" in mailbox[0]["Subject"]
+    assert "Développement sur mesure : non" in mailbox[0].get_content() and "Projet :" not in mailbox[0].get_content()
+
+    assert http.post("/clients/me/upgrade-request", json=valid_form(
+        offer="pro_assisted", billing_period="yearly", custom_development=True, custom_platform="shopify",
+        custom_project="Un bloc sur mesure\ndans le panier.",
+    )).status_code == 201
+    body = mailbox[1].get_content()
+    for expected in ["Offre : Pro accompagné", "Paiement : À l'année", "Développement sur mesure : oui", "Où : Boutique Shopify", "    Un bloc sur mesure\n    dans le panier."]:
+        assert expected in body, expected
+    row = stored_request(account["client_id"])
+    assert row.payload["offer"] == "pro_assisted" and row.payload["custom_development"] is True
+
+    assert http.post("/clients/me/upgrade-request", json=valid_form(
+        offer="unsure", custom_development=True, custom_project="Un modèle pour nos annonces.",
+    )).status_code == 201
+    assert "Demande développement sur mesure - Acme Store" in mailbox[2]["Subject"]
+
+
+def test_a_custom_development_is_described(http, account, mailbox):
+    def send(**overrides):
+        return http.post("/clients/me/upgrade-request", json=valid_form(**overrides))
+
+    assert send(custom_development=True).status_code == 422
+    assert send(custom_development=True, custom_project="   ").status_code == 422
+    assert send(offer="enterprise").status_code == 422
+    assert mailbox == []
+    # The box was unticked after typing: what was typed is not part of the request.
+    assert send(custom_project="Oublié", custom_platform="code").status_code == 201
+    row = stored_request(account["client_id"])
+    assert row.payload["custom_project"] is None and row.payload["custom_platform"] is None
+
+
 def test_website_scheme_is_added_and_header_injection_is_neutralized(http, account, mailbox):
     response = http.post("/clients/me/upgrade-request", json=valid_form(
         website_url="acme-store.example", company_name="Acme\r\nBcc: attacker@evil.example",
@@ -157,6 +193,9 @@ def test_every_form_choice_has_a_label_for_the_email():
         (schemas.UpgradeMaturity, upgrade_requests.MATURITY_LABELS),
         (schemas.UpgradeGoLive, upgrade_requests.GO_LIVE_LABELS),
         (schemas.UpgradeCurrentSolution, upgrade_requests.SOLUTION_LABELS),
+        (schemas.UpgradeOffer, upgrade_requests.OFFER_LABELS),
+        (schemas.UpgradeBillingPeriod, upgrade_requests.BILLING_LABELS),
+        (schemas.UpgradeCustomPlatform, upgrade_requests.CUSTOM_PLATFORM_LABELS),
     ]:
         assert set(get_args(literal)) == set(labels)
 

@@ -703,6 +703,11 @@ UpgradeSyncFrequency = Literal["daily", "hourly", "near_realtime", "unsure"]
 UpgradeMaturity = Literal["prototype", "preproduction", "production_early", "production_established"]
 UpgradeGoLive = Literal["asap", "lt_1m", "1_3m", "gt_3m", "exploring"]
 UpgradeCurrentSolution = Literal["none", "in_house", "third_party"]
+# The offers of the website's /offres page (likyly-website: src/lib/offers.ts). "unsure": not decided yet.
+UpgradeOffer = Literal["pro", "pro_assisted", "unsure"]
+UpgradeBillingPeriod = Literal["monthly", "yearly", "unsure"]
+# Where a custom development would be done: the shop or site builder, or the project's own code.
+UpgradeCustomPlatform = Literal["shopify", "wordpress", "prestashop", "magento", "code", "other"]
 
 
 class UpgradeRequestCreate(BaseModel):
@@ -716,6 +721,12 @@ class UpgradeRequestCreate(BaseModel):
     contact_last_name: str = Field(min_length=1, max_length=100)
     consent: bool = Field(description="Must be true: agrees to be contacted about this request.")
 
+    offer: UpgradeOffer = Field(default="pro", description="The offer asked for: Pro, or Pro with the installation done together on a call.")
+    billing_period: Optional[UpgradeBillingPeriod] = Field(default=None, description="Monthly or yearly payment.")
+    custom_development: bool = Field(default=False, description="Also asks for a custom recommendation development, quoted separately.")
+    custom_platform: Optional[UpgradeCustomPlatform] = Field(default=None, description="Where the custom development would be done.")
+    custom_project: Optional[str] = Field(default=None, max_length=2000, description="What to develop. Required with `custom_development`.")
+
     contact_role: Optional[str] = Field(default=None, max_length=200)
     website_url: Optional[str] = Field(default=None, max_length=500, description="The site or app this would run on. `https://` is added when omitted.", examples=["https://acme-store.example"])
     activity_description: Optional[str] = Field(default=None, max_length=1000, description="What the company does, in a few words.")
@@ -728,7 +739,7 @@ class UpgradeRequestCreate(BaseModel):
     current_solution: Optional[UpgradeCurrentSolution] = Field(default=None, description="What recommends products today.")
     message: Optional[str] = Field(default=None, max_length=2000, description="Anything else worth knowing.")
 
-    @field_validator("catalog_size", "indexes_needed", "monthly_visitors", "sync_frequency", "maturity", "go_live", "current_solution", mode="before")
+    @field_validator("catalog_size", "indexes_needed", "monthly_visitors", "sync_frequency", "maturity", "go_live", "current_solution", "billing_period", "custom_platform", mode="before")
     @classmethod
     def _blank_choice_is_no_answer(cls, value: Any) -> Any:
         return None if value == "" else value
@@ -748,7 +759,7 @@ class UpgradeRequestCreate(BaseModel):
             raise ValueError("Cannot be blank")
         return value
 
-    @field_validator("activity_description", "message")
+    @field_validator("activity_description", "message", "custom_project")
     @classmethod
     def _multi_line(cls, value: Optional[str]) -> Optional[str]:
         if value is None:
@@ -776,6 +787,14 @@ class UpgradeRequestCreate(BaseModel):
         if not value:
             raise ValueError("Consent is required to be contacted about this request")
         return value
+
+    @model_validator(mode="after")
+    def _custom_development_is_described(self) -> "UpgradeRequestCreate":
+        if self.custom_development and not self.custom_project:
+            raise ValueError("Describe the custom development you need")
+        if not self.custom_development:  # an answer left behind by an unticked box is not an answer
+            self.custom_platform = self.custom_project = None
+        return self
 
 
 class UpgradeRequestReceived(BaseModel):
