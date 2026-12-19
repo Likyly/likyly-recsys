@@ -57,7 +57,7 @@ GO_LIVE_LABELS = {
     "gt_3m": "Dans plus de 3 mois", "exploring": "Simple exploration",
 }
 SOLUTION_LABELS = {"none": "Aucune", "in_house": "Solution maison", "third_party": "Solution tierce"}
-OFFER_LABELS = {"pro": "Pro", "pro_assisted": "Pro accompagné", "unsure": "Pas encore décidé"}
+OFFER_LABELS = {"pro": "Pro", "pro_assisted": "Pro Max", "unsure": "Pas encore décidé"}
 BILLING_LABELS = {"monthly": "Au mois", "yearly": "À l'année", "unsure": "Pas encore décidé"}
 CUSTOM_PLATFORM_LABELS = {
     "shopify": "Boutique Shopify", "wordpress": "Site WordPress / WooCommerce", "prestashop": "Boutique PrestaShop",

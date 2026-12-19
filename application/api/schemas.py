@@ -1058,7 +1058,7 @@ class DailyUsage(BaseModel):
 
 class ClientRename(BaseModel):
     name: Optional[str] = None
-    # "free", "pro" or "unlimited" - see VALID_PLANS in db.py. Optional so a plain rename
+    # "free", "pro", "pro_max" or "unlimited" - see VALID_PLANS in db.py. Optional so a plain rename
     # doesn't need to resend the current plan.
     plan: Optional[str] = None
 

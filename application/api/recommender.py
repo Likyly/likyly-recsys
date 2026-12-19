@@ -36,7 +36,7 @@ from modelData import (  # noqa: E402
 import hot_cache  # noqa: E402
 from attribute_similarity import AttributeIndex, BlendedSimilarity  # noqa: E402
 from db import (  # noqa: E402
-    PLAN_PRO, PLAN_UNLIMITED, fetch_catalog_attributes, get_catalog_similarity, get_client_plan,
+    PLAN_PRO, PLAN_PRO_MAX, PLAN_UNLIMITED, fetch_catalog_attributes, get_catalog_similarity, get_client_plan,
     KIND_ITEM, KIND_USER, PURCHASE, co_purchased_work_ids, co_purchased_with_any, count_user_signal_interactions, fetch_item_properties,
     find_similar_by_embedding, get_active_model_version, get_dominant_event_type,
     get_recent_viewed_work_ids, get_recent_viewed_work_ids_for_session, resolve_external_ids,
@@ -109,7 +109,7 @@ def popularity_label(client_id: int) -> str:
 
 
 # The plans that choose which characteristics count in the similarity.
-SIMILARITY_PLANS = frozenset({PLAN_PRO, PLAN_UNLIMITED})
+SIMILARITY_PLANS = frozenset({PLAN_PRO, PLAN_PRO_MAX, PLAN_UNLIMITED})
 
 
 def similarity_weights(client_id: int, product_type: str) -> dict[str, float]:

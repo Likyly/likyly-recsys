@@ -320,7 +320,7 @@ def preview_placement(client_id: int, slug: str, context, limit: Optional[int]) 
 
 # Plans whose anonymous visitors get recommendations mixing the current product with their
 # session (recommender.blend_content_session); Free gets the current product's neighbours only.
-SESSION_BLEND_PLANS = {db.PLAN_PRO, db.PLAN_UNLIMITED}
+SESSION_BLEND_PLANS = {db.PLAN_PRO, db.PLAN_PRO_MAX, db.PLAN_UNLIMITED}
 
 
 def _session_has_history(client_id: int, product_type: str, context: dict[str, Any]) -> bool:

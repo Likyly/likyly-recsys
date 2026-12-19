@@ -106,8 +106,10 @@ DEMO_CLIENT_ID = 1
 # client and pilot customers with no cap at all.
 PLAN_FREE = "free"
 PLAN_PRO = "pro"
+# Pro Max: Pro, plus an hour on a call to install LIKYLY together - the limits are Pro's.
+PLAN_PRO_MAX = "pro_max"
 PLAN_UNLIMITED = "unlimited"
-VALID_PLANS = {PLAN_FREE, PLAN_PRO, PLAN_UNLIMITED}
+VALID_PLANS = {PLAN_FREE, PLAN_PRO, PLAN_PRO_MAX, PLAN_UNLIMITED}
 
 PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
     PLAN_FREE: {
@@ -158,6 +160,7 @@ PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
         "analytics_detail": True,
     },
 }
+PLAN_LIMITS[PLAN_PRO_MAX] = dict(PLAN_LIMITS[PLAN_PRO])
 
 # A hard floor between two sync triggers on the *same* data source - unlike the limits above,
 # this isn't a plan perk (it's not lifted by "manual_sync_daily_limit": None either) but an
@@ -183,7 +186,7 @@ def get_plan_limits(plan: str) -> dict[str, Optional[int]]:
 # agent that hits a cap can tell the user exactly where to go.
 UPGRADE_URL = "https://likyly.com/account/upgrade"
 
-_PLAN_DISPLAY_NAMES = {PLAN_FREE: "Free", PLAN_PRO: "Pro", PLAN_UNLIMITED: "Unlimited"}
+_PLAN_DISPLAY_NAMES = {PLAN_FREE: "Free", PLAN_PRO: "Pro", PLAN_PRO_MAX: "Pro Max", PLAN_UNLIMITED: "Unlimited"}
 
 
 def plan_display_name(plan: str) -> str:

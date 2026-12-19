@@ -133,7 +133,7 @@ def test_the_offer_asked_for_is_in_the_email(http, account, mailbox):
         custom_project="Un bloc sur mesure\ndans le panier.",
     )).status_code == 201
     body = mailbox[1].get_content()
-    for expected in ["Offre : Pro accompagné", "Paiement : À l'année", "Développement sur mesure : oui", "Où : Boutique Shopify", "    Un bloc sur mesure\n    dans le panier."]:
+    for expected in ["Offre : Pro Max", "Paiement : À l'année", "Développement sur mesure : oui", "Où : Boutique Shopify", "    Un bloc sur mesure\n    dans le panier."]:
         assert expected in body, expected
     row = stored_request(account["client_id"])
     assert row.payload["offer"] == "pro_assisted" and row.payload["custom_development"] is True
@@ -329,3 +329,14 @@ def test_blank_answers_are_treated_as_not_answered(http, account, mailbox):
 
 def test_a_filled_website_is_still_validated(http, account, mailbox):
     assert http.post("/clients/me/upgrade-request", json={**MINIMAL_FORM, "website_url": "not a url"}).status_code == 422
+
+
+def test_pro_max_has_everything_pro_has():
+    import data_source_service
+    import placement_service
+    import recommender
+
+    assert db.get_plan_limits(db.PLAN_PRO_MAX) == db.get_plan_limits(db.PLAN_PRO)
+    assert db.plan_display_name(db.PLAN_PRO_MAX) == "Pro Max"
+    for plans in (data_source_service.CHARACTERISTICS_PLANS, placement_service.SESSION_BLEND_PLANS, recommender.SIMILARITY_PLANS):
+        assert db.PLAN_PRO_MAX in plans

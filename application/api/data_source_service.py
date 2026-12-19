@@ -266,7 +266,7 @@ _DEFAULT_MAPPINGS: dict[str, dict[str, Any]] = {
     "prestashop": prestashop.DEFAULT_MAPPING,
 }
 # The plans that choose, in the console, what LIKYLY reads in each product.
-CHARACTERISTICS_PLANS = frozenset({db.PLAN_PRO, db.PLAN_UNLIMITED})
+CHARACTERISTICS_PLANS = frozenset({db.PLAN_PRO, db.PLAN_PRO_MAX, db.PLAN_UNLIMITED})
 MAX_CHARACTERISTICS = 50
 # Characteristics live next to these in an item's properties: the same name would be overwritten.
 _RESERVED_CHARACTERISTICS = frozenset(NORMALIZED_FIELDS) | {"categories", "attributes"}
