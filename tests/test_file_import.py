@@ -102,14 +102,15 @@ def test_the_free_plan_import_cannot_open_a_second_index(http, monkeypatch):
     assert second["rows_ok"] == 0 and "1 catalog max" in second["errors"][0]["message"]
 
 
-def test_plan_comparison_lists_free_and_pro_but_not_the_internal_plan(http, me):
+def test_plan_comparison_lists_the_offers_but_not_the_internal_plan(http, me):
     plans = http.get("/clients/me/plans", headers=me["headers"]).json()
-    assert [p["plan"] for p in plans] == ["free", "pro"]
-    free, pro = plans
+    assert [p["plan"] for p in plans] == ["free", "pro", "pro_max"]
+    free, pro, pro_max = plans
     assert (free["index_limit"], free["data_source_limit"], free["monthly_order_limit"], free["manual_sync_daily_limit"]) == (1, 1, 50, 1)
     assert pro["index_limit"] > free["index_limit"] and pro["monthly_order_limit"] > free["monthly_order_limit"]
-    # Every plan takes the whole catalog: the product guard is the same on Free and Pro.
-    assert free["product_limit"] == pro["product_limit"] == 50_000
+    assert (free["product_limit"], pro["product_limit"], pro_max["product_limit"]) == (50, 2_000, 10_000)
+    # One site per account on every offer, and a source per catalog.
+    assert all(p["workspace_limit"] == 1 and p["data_source_limit"] == p["index_limit"] for p in plans)
     assert pro["manual_sync_daily_limit"] > free["manual_sync_daily_limit"]
 
 

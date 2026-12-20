@@ -17,14 +17,14 @@ TEMPLATES = Path(__file__).resolve().parent / "email_templates"
 SITE_URL = "https://www.likyly.com"
 SUBJECTS = {"fr": "Bienvenue sur Likyly", "en": "Welcome to Likyly"}
 VIDEO_URL = "https://www.youtube.com/watch?v=aFHYUiIOIjE"  # "LIKYLY in one minute"
-# A new account is always on Free when its first workspace is created (no self-service upgrade yet).
+# A new account is always on Basic when its first workspace is created (no self-service upgrade yet).
 TEXT = {
     "fr": (
         "Ton compte Likyly est prêt. Des recommandations personnalisées par l'IA sur ton site, "
         "installées en 5 minutes.\n\n"
-        "TON PLAN : Free\n"
-        "Tout ton catalogue, jusqu'à 50 commandes par mois. Au-delà, rien n'est coupé. "
-        "Le plan Pro : {site}/account/upgrade\n\n"
+        "TON PLAN : Basique\n"
+        "Un site, un catalogue, jusqu'à 50 produits, avec un modèle d'IA qui apprend des clics de tes visiteurs. "
+        "Toutes les offres : {site}/offres\n\n"
         "INSTALLATION EN 5 MINUTES\n\n"
         "Dans le dossier de ton projet :\n\n    npx @likyly/wizard\n\n"
         "Il installe le bon SDK, te connecte (tes clés arrivent seules dans le terminal), et ton "
@@ -41,9 +41,9 @@ TEXT = {
     "en": (
         "Your Likyly account is ready. AI-powered personalized recommendations on your site, "
         "installed in 5 minutes.\n\n"
-        "YOUR PLAN: Free\n"
-        "Your whole catalog, up to 50 orders a month. Past that, nothing is cut. "
-        "The Pro plan: {site}/en/account/upgrade\n\n"
+        "YOUR PLAN: Basic\n"
+        "One site, one catalog, up to 50 products, with an AI model that learns from your visitors' clicks. "
+        "All the offers: {site}/en/offers\n\n"
         "INSTALL IN 5 MINUTES\n\n"
         "In your project's folder:\n\n    npx @likyly/wizard\n\n"
         "It installs the right SDK, signs you in (your keys come back to the terminal on their own), "

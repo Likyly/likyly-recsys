@@ -598,7 +598,7 @@ Revenue is in the currency the site sends with its purchases: no symbol unless y
 
 Only when the JSON has "trend": **Day by day** (date · blocks served · products seen · clicked · CTR), and when it
 has "topItems": **Products that work best** (title or id · seen · clicks · CTR · purchases ·
-revenue). When the JSON has "proExtras" (the Free plan): one last line, "On Pro: <proExtras> -
+revenue). When the JSON has "proExtras" (the Basic plan): one last line, "On Pro: <proExtras> -
 <upgradeUrl>", and nothing more about plans. When window.asked > window.days, say the plan
 shows <days> days.
 
@@ -692,22 +692,22 @@ it can be named in the console)
 
 **Limits** - one column per entry of "plans", in that order, the current one marked ◆ in its
 header; a last column "You use" from "used" (empty when absent):
-| | Free ◆ | Pro | You use |
-|---|---|---|---|
-| Orders per month (this month) | 50 | 500 | 12 |
-| Products in the catalog | 50000 | 50000 | 8 |
-| Performance history | 30 days | 90 days | |
-| Daily trend, revenue detail, top products | ◆ yes | ◆ yes | |
+| | Basic ◆ | Pro | Pro Max | You use |
+|---|---|---|---|---|
+| Products, all catalogs together | 50 | 2000 | 10000 | 8 |
+| Orders per month (this month) | 50 | 500 | 500 | 12 |
+| Performance history | 30 days | 90 days | 365 days | |
+| Daily trend, revenue detail, top products | ◆ yes | ◆ yes | ◆ yes | |
 
 Every row of "limits", with its "label": a null value is "no limit", "unit" adds days, an
-"included" row is ◆ yes / ◇ no. Plans differ by the orders per month, never by the catalog:
-every plan takes the whole catalog (the products row is the same technical guard on Free and
-Pro - never present it as something Pro raises). Past the orders of the month nothing is cut.
+"included" row is ◆ yes / ◇ no. Plans differ first by the number of products: past it, new
+products are refused and those already sent stay up to date. Past the orders of the month nothing
+is cut. Never call a plan "free".
 When "comparedOnlyOwnPlan" is true, say under the table that
 this LIKYLY version only gives your own plan's limits.
 
 Then the "signals" as they are, one line each (! for "full", · for "near") - a limit used up
-is not an error, just what the plan allows; never call it a problem. On the Free plan,
+is not an error, just what the plan allows; never call it a problem. On the Basic plan,
 one line: "Pro: request it at <upgradeUrl> - no online payment yet." On Pro (or Unlimited),
 nothing about upgrading.
 

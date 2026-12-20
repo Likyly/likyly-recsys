@@ -1087,12 +1087,12 @@ import { formatInfo, readInfo } from "../src/info.mjs";
 /** GET /analytics/plan as LIKYLY answers it, for a plan. */
 function planApi(plan, { usage = {}, legacy = false } = {}) {
   const LIM = {
-    free: { monthly_order_limit: 50, product_limit: 50000, index_limit: 1, data_source_limit: 1, manual_sync_daily_limit: 1, manual_training_daily_limit: 1, auto_retrain_daily_limit: 1, workspace_limit: 1, analytics_window_days: 30, analytics_detail: true },
-    pro: { monthly_order_limit: 500, product_limit: 50000, index_limit: 5, data_source_limit: 10, manual_sync_daily_limit: 24, manual_training_daily_limit: 5, auto_retrain_daily_limit: 5, workspace_limit: 5, analytics_window_days: 90, analytics_detail: true },
+    free: { monthly_order_limit: 50, product_limit: 50, index_limit: 1, data_source_limit: 1, manual_sync_daily_limit: 1, manual_training_daily_limit: 1, auto_retrain_daily_limit: 1, workspace_limit: 1, analytics_window_days: 30, analytics_detail: true },
+    pro: { monthly_order_limit: 500, product_limit: 2000, index_limit: 5, data_source_limit: 5, manual_sync_daily_limit: 24, manual_training_daily_limit: 5, auto_retrain_daily_limit: 5, workspace_limit: 5, analytics_window_days: 90, analytics_detail: true },
   };
   const calls = [];
   const body = {
-    plan, plan_name: plan === "pro" ? "Pro" : "Free", limits: { plan, ...LIM[plan] },
+    plan, plan_name: plan === "pro" ? "Pro" : "Basic", limits: { plan, ...LIM[plan] },
     usage: { plan, order_count: 12, product_count: 8, index_count: 1, data_source_count: 0, ...usage },
     upgrade_url: "https://likyly.com/account/upgrade",
   };
@@ -1108,7 +1108,7 @@ function planApi(plan, { usage = {}, legacy = false } = {}) {
   return { calls, fetchImpl };
 }
 
-test("info, Free plan: the account, its key (never the value), Free and Pro side by side with what is used", async () => {
+test("info, Basic plan: the account, its key (never the value), Free and Pro side by side with what is used", async () => {
   const { calls, fetchImpl } = planApi("free", { usage: { order_count: 50 } });
   const r = await readInfo({ dir: project({ ".likyly/credentials.env": "# Account: dev@example.com\n# Workspace: votre workspace\n# Console: https://www.likyly.com\nLIKYLY_DEVELOPER_KEY=lk_dev\n" }), fetchImpl });
   assert.equal(r.ok, true, r.text);
@@ -1119,17 +1119,17 @@ test("info, Free plan: the account, its key (never the value), Free and Pro side
   assert.equal(report.key.name, "Claude Code");
   assert.equal(report.key.from, ".likyly/credentials.env");
   assert.equal(report.paid, false);
-  assert.deepEqual(report.plans, [{ plan: "free", name: "Free", current: true }, { plan: "pro", name: "Pro", current: false }]);
+  assert.deepEqual(report.plans, [{ plan: "free", name: "Basic", current: true }, { plan: "pro", name: "Pro", current: false }]);
   const orders = report.limits.find((l) => l.key === "monthly_order_limit");
   assert.deepEqual(orders.values, { free: 50, pro: 500 });
   assert.equal(orders.used, 50);
-  assert.ok(report.signals.some((s) => s.level === "full" && /Orders per month \(this month\): 50 \/ 50 - all that the Free plan allows/.test(s.text)));
+  assert.ok(report.signals.some((s) => s.level === "full" && /Orders per month \(this month\): 50 \/ 50 - all that the Basic plan allows/.test(s.text)));
   const products = report.limits.find((l) => l.key === "product_limit");
-  assert.deepEqual(products.values, { free: 50000, pro: 50000 }, "every plan takes the whole catalog");
+  assert.deepEqual(products.values, { free: 50, pro: 2000 });
   assert.equal(report.limits.length, 10, "every limit the API enforces");
   const text = formatInfo(report);
-  assert.match(text, /LIKYLY · Account · Free plan \(free\)/);
-  assert.match(text, /Free ◆ +Pro +Used/);
+  assert.match(text, /LIKYLY · Account · Basic plan\n/);
+  assert.match(text, /Basic ◆ +Pro +Used/);
   assert.match(text, /Performance history +30 days +90 days/);
   assert.match(text, /Daily trend, revenue detail, top products +yes +yes/);
   assert.match(text, /request the Pro plan at https:\/\/likyly\.com\/account\/upgrade/);
@@ -1491,17 +1491,16 @@ test("Magento: the products go to a push source - created the first time, its se
   assert.deepEqual(pushes.map((p) => p.secret), ["ps_rotated"]);
 });
 
-// --- Magento: does the store fit under the product guard? --------------------------------------------------------
+// --- Magento: does the store fit under the product limit? --------------------------------------------------------
 
 import { categoryCounts, itemsInCategories, productRoom } from "../src/magento.mjs";
 
-test("Magento: room left under the product guard, and the categories to choose from", async () => {
+test("Magento: room left under the product limit, and the categories to choose from", async () => {
   const plan = (body, status = 200) => async () => ({ ok: status < 300, status, json: async () => body });
-  // The product guard is the same on Free and Pro (50,000 per workspace): every plan takes the whole catalog.
   const free = await productRoom({ apiKey: "lk", fetchImpl: plan({ plan: "free", plan_name: "Free", usage: { product_count: 49960, product_limit: 50000 }, upgrade_url: "https://likyly.com/account/upgrade" }) });
   assert.deepEqual(free, { plan: "free", planName: "Free", limit: 50000, room: 40, upgradeUrl: "https://likyly.com/account/upgrade" });
   const pro = await productRoom({ apiKey: "lk", fetchImpl: plan({ plan: "pro", plan_name: "Pro", usage: { product_count: 49960, product_limit: 50000 } }) });
-  assert.equal(pro.room, free.room, "Pro does not raise the product guard");
+  assert.equal(pro.room, 40);
   const resend = await productRoom({ apiKey: "lk", inCatalog: 10, fetchImpl: plan({ plan: "free", usage: { product_count: 50000, product_limit: 50000 } }) });
   assert.equal(resend.room, 10, "products already in the catalog take no new room");
   assert.equal((await productRoom({ apiKey: "lk", fetchImpl: plan({ plan: "unlimited", usage: { product_count: 9, product_limit: null } }) })).room, null);

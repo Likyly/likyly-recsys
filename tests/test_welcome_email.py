@@ -38,12 +38,12 @@ def test_first_workspace_sends_one_welcome_in_french(http, monkeypatch, sent):
     assert "npx @likyly/wizard" in html
     assert "https://www.likyly.com/docs/installation" in html
     assert "{{" not in html  # every placeholder filled
-    assert "Ton plan" in html and "Free" in html  # the plan, right after the greeting
+    assert "Ton plan" in html and "Basique" in html  # the plan, right after the greeting
     assert "https://www.youtube.com/watch?v=aFHYUiIOIjE" in html  # the video card
     assert "data science" not in html
     plain = message.get_body(("plain",)).get_content()
     assert "npx @likyly/wizard" in plain
-    assert "TON PLAN : Free" in plain
+    assert "TON PLAN : Basique" in plain
     assert "https://www.youtube.com/watch?v=aFHYUiIOIjE" in plain
 
 

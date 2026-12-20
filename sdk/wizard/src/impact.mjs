@@ -28,7 +28,7 @@ export const MEANING = {
   purchases: "purchases of a product clicked in a block",
 };
 
-/** What Pro adds to the analytics, said once on the Free plan: only the longer history - every
+/** What Pro adds to the analytics, said once on the Basic plan: only the longer history - every
  * plan has the trend, the per-block revenue and the top products. */
 export const PRO_EXTRAS = ["up to 90 days of history"];
 

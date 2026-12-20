@@ -85,7 +85,7 @@ itself and shows its result. Five read-only reports come with them:
   counts 1 (a block of 4 seen = 4), so more products seen than blocks served is normal; a block
   served but never seen is flagged. Exact numbers from LIKYLY's analytics, read by
   `npx @likyly/wizard impact` with the developer key, with the day-by-day trend and the products
-  recommendations worked best on, on every plan. Free: the last 30 days; Pro: up to 90 days.
+  recommendations worked best on, on every plan. Basic: the last 30 days; Pro: up to 90; Pro Max: up to 365.
 - `/likyly-model [catalog] [days]` - the recommendation model: the version serving production
   (training date, precision@10, the data it learned from), the other versions and why they are
   not live, and what each engine served and earned on the site (MCP tool `get_model_overview`,

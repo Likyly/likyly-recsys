@@ -1167,9 +1167,8 @@ export async function createMagentoIntegration({ dir, cli, run, onStep = () => {
 
 /**
  * Room left for products in the workspace (GET /analytics/plan): { plan, planName, room, limit,
- * upgradeUrl }, room null when there is no cap; null when LIKYLY can't say. The cap is LIKYLY's
- * technical guard (up to 50,000 products per workspace), the same on Free and Pro: every plan
- * takes the whole catalog. `inCatalog`: items the target catalog already has (sent again, they
+ * upgradeUrl }, room null when there is no cap; null when LIKYLY can't say. The cap is the plan's
+ * product limit (Basic 50, Pro 2,000, Pro Max 10,000; more for an earlier account). `inCatalog`: items the target catalog already has (sent again, they
  * take no new room).
  */
 export async function productRoom({ apiKey, inCatalog = 0, fetchImpl = fetch }) {

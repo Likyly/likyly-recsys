@@ -24,8 +24,8 @@ if _utils_dir not in sys.path:
 from db import (  # noqa: E402
     ADD_TO_CART, DEFAULT_EVENT_TIER, DEFAULT_EVENT_TYPES, DEFAULT_ITEM_SORT, EVENT_TYPE_ALIASES, PURCHASE, VIEW, last_clicks_for, list_catalogs_for_client, utcnow, KIND_ITEM, KIND_USER, count_products_for_client,
     delete_product_profile, delete_user_data, fetch_products, fetch_user_rows,
-    get_client_event_type_weights, get_client_plan, get_plan_limits, insert_interactions,
-    list_catalog_names, catalogs_named_by_setup, plan_limit_message, product_guard_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
+    get_client_event_type_weights, get_client_limits, get_client_plan, get_plan_limits, get_platform_link, insert_interactions,
+    list_catalog_names, catalogs_named_by_setup, plan_limit_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
     upsert_product_profile, upsert_user, update_product_embedding, fetch_item_properties,
 )
 from ids import numeric_alias  # noqa: E402
@@ -95,15 +95,22 @@ def derive_item_columns(properties: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def product_limit_message(client_id: int, plan: str, limit: int) -> str:
+    """Why a new item is refused. The Shopify app shows this text to the merchant as it is, and an
+    app can't send its merchants to an offer billed outside Shopify: no plan, no link there."""
+    if get_platform_link(client_id, "shopify"):
+        return f"LIKYLY recommends up to {limit:,} products of this store. To choose which ones, send a collection rather than the whole store."
+    return plan_limit_message(plan, f"{limit:,} products max")
+
+
 def _check_plan_limit(client_id: int, new_items: int) -> None:
-    """Only brand-new items count against the product guard (the same on every plan) - updating
-    an existing one's profile must stay possible even once the guard is reached."""
+    """Only brand-new items count against the plan's product limit - updating an existing one's
+    profile must stay possible even once it is reached."""
     if new_items <= 0:
         return
-    plan = get_client_plan(client_id)
-    product_limit = get_plan_limits(plan)["product_limit"]
+    product_limit = get_client_limits(client_id)["product_limit"]
     if product_limit is not None and count_products_for_client(client_id) + new_items > product_limit:
-        raise PlanLimitError(product_guard_message(product_limit))
+        raise PlanLimitError(product_limit_message(client_id, get_client_plan(client_id), product_limit))
 
 
 def _check_index_limit(client_id: int, product_type: str) -> None:
@@ -170,7 +177,7 @@ def upsert_items_batch(client_id: int, product_type: str, entries: list) -> Batc
     errors: list[dict[str, Any]] = []
     to_embed: list[tuple[int, str, str, Optional[str], Optional[str]]] = []
     plan = get_client_plan(client_id)
-    limits = get_plan_limits(plan)
+    limits = get_client_limits(client_id)
     product_limit = limits["product_limit"]
     current_count = count_products_for_client(client_id) if product_limit is not None else 0
     index_limit = limits["index_limit"]
@@ -184,7 +191,7 @@ def upsert_items_batch(client_id: int, product_type: str, entries: list) -> Batc
             errors.append({"index": index, "id": entry.item_id, "message": plan_limit_message(plan, f"{index_limit} catalog{'' if index_limit == 1 else 's'} max")})
             continue
         if is_new and product_limit is not None and current_count >= product_limit:
-            errors.append({"index": index, "id": entry.item_id, "message": product_guard_message(product_limit)})
+            errors.append({"index": index, "id": entry.item_id, "message": product_limit_message(client_id, plan, product_limit)})
             continue
         properties = build_item_properties(entry)
         columns = derive_item_columns(properties)

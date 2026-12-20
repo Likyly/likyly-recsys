@@ -88,6 +88,17 @@ def _check_catalog_room(client_id: int, plan: str, product_type: str) -> None:
     )
 
 
+def _check_one_source(client_id: int, product_type: str) -> None:
+    """One catalog, one source, on every plan: two sources writing into the same catalog would each
+    delete, at their next full sync, what the other one sent."""
+    for source in db.list_data_sources(client_id):
+        if source["product_type"] == product_type:
+            raise ValidationError(
+                f"Catalog '{product_type}' is already fed by the data source '{source['name']}' (id {source['id']}): "
+                "a catalog has one source. Update that source, delete it, or write into another catalog"
+            )
+
+
 def create_data_source(client_id: int, payload) -> dict[str, Any]:
     plan = db.get_client_plan(client_id)
     source_limit = db.get_plan_limits(plan)["data_source_limit"]
@@ -95,6 +106,7 @@ def create_data_source(client_id: int, payload) -> dict[str, Any]:
         raise PlanLimitError(db.plan_limit_message(plan, f"{source_limit} data source(s) max"))
 
     _check_catalog_room(client_id, plan, payload.product_type)
+    _check_one_source(client_id, payload.product_type)
 
     try:
         type_info = get_source_type(payload.type)
@@ -158,6 +170,7 @@ def update_data_source(client_id: int, data_source_id: int, payload) -> dict[str
     moved = payload.product_type is not None and payload.product_type != existing["product_type"]
     if moved:
         _check_catalog_room(client_id, db.get_client_plan(client_id), payload.product_type)
+        _check_one_source(client_id, payload.product_type)
         fields["product_type"] = payload.product_type
         fields["cursor"] = None  # an incremental bookmark into the old catalog's history
     if payload.config is not None:

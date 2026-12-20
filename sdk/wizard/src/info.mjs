@@ -1,5 +1,5 @@
 // `npx @likyly/wizard info`: which LIKYLY account this project is connected to - the account and
-// workspace, the key it uses (never its value), the plan, and every limit of Free and Pro side by
+// workspace, the key it uses (never its value), the plan, and every limit of the offers side by
 // side with what is used today. A plain API call (GET /analytics/plan) with the developer key: the
 // numbers are the limits the API enforces, never hard-coded here, so they cannot drift.
 
@@ -11,8 +11,8 @@ import { API_URL, wizardUserAgent } from "./verify.mjs";
 
 /** Every limit, in the order shown, with what it counts. `used` names the usage field when LIKYLY measures it. */
 export const LIMITS = [
+  { key: "product_limit", label: "Products, all catalogs together", used: "product_count" },
   { key: "monthly_order_limit", label: "Orders per month (this month)", used: "order_count" },
-  { key: "product_limit", label: "Products in the catalog", used: "product_count" },
   { key: "index_limit", label: "Catalogs", used: "index_count" },
   { key: "data_source_limit", label: "Catalog sources (Shopify, Magento, feed...)", used: "data_source_count" },
   { key: "manual_sync_daily_limit", label: "Catalog syncs per day, per source" },
@@ -23,7 +23,7 @@ export const LIMITS = [
   { key: "analytics_detail", label: "Daily trend, revenue detail, top products", bool: true },
 ];
 
-const PLAN_NAMES = { free: "Free", pro: "Pro", unlimited: "Unlimited" };
+const PLAN_NAMES = { free: "Basic", pro: "Pro", pro_max: "Pro Max", unlimited: "Unlimited" };
 
 /** The comment lines the wizard writes at the top of .likyly/credentials.env (never the key line). */
 export function readAccountLines(dir) {
@@ -73,7 +73,7 @@ export async function readInfo({ dir, fetchImpl = fetch }) {
     workspace: d.workspace ? { id: d.workspace.id, name: d.workspace.name, named: d.workspace.name !== d.workspace.id, createdAt: d.workspace.created_at } : local.workspace ? { name: local.workspace, named: true } : null,
     key: { ...(d.key ?? { kind: "developer" }), from: process.env[KEY_ENV]?.trim() ? `${KEY_ENV} (environment)` : CREDENTIALS_FILE },
     plan,
-    planName: d.plan_name ?? PLAN_NAMES[plan] ?? plan,
+    planName: PLAN_NAMES[plan] ?? d.plan_name ?? plan,
     paid: plan !== "free",
     plans: plans.map(({ plan: p, name, current }) => ({ plan: p, name, current })),
     limits,
@@ -85,7 +85,7 @@ export async function readInfo({ dir, fetchImpl = fetch }) {
 }
 
 /** Where the account stands against its own plan: a limit used up ("full"), or close to it ("near") -
- * not an error (one catalog out of one on Free is normal), something to know before adding more. */
+ * not an error (one catalog out of one on Basic is normal), something to know before adding more. */
 function signals({ limits, plan, planName }) {
   const out = [];
   for (const l of limits) {
@@ -108,7 +108,7 @@ export function limitText(row, value) {
 export function formatInfo(r) {
   const keyText = r.key.kind === "secret" ? "the secret key" : `developer key${r.key.name ? ` "${r.key.name}"` : ""}${r.key.hint ? ` (${r.key.hint})` : ""}`;
   const lines = [
-    `LIKYLY · Account · ${r.planName} plan${r.paid ? "" : " (free)"}`,
+    `LIKYLY · Account · ${r.planName} plan`,
     `  Account     ${r.account.email ?? "(not recorded in this project)"}`,
     `  Workspace   ${!r.workspace ? "(unknown)" : r.workspace.named ? `${r.workspace.name}${r.workspace.id ? ` · ${r.workspace.id}` : ""}` : `not named yet · ${r.workspace.id} (name it in the console)`}`,
     `  Key         ${keyText} · from ${r.key.from}${r.key.scopes?.length ? `\n              rights: ${r.key.scopes.join(", ")}` : ""}`,

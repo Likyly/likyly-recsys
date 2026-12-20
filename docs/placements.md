@@ -200,7 +200,7 @@ On the Pro and Unlimited plans, `strategy: "auto"` with a `current_item_id`, no 
 session that already viewed other products returns `strategy_used: "content_session"`: the
 current product's closest items interleaved with the session's (recency-weighted), content
 first, never the current item nor what the visitor already saw
-(`recommender.blend_content_session`). With no session history it is plain `content`. Free
+(`recommender.blend_content_session`). With no session history it is plain `content`. Basic
 workspaces always get `content` for anonymous product pages, and share the cache above.
 
 ## Client-side integration

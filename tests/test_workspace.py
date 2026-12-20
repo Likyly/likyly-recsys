@@ -94,15 +94,17 @@ class TestMultiWorkspace:
         first = http.post("/clients/me", headers=auth).json()
         return {"auth": auth, "first_id": first["client_id"]}
 
-    def test_free_plan_cannot_create_a_second_workspace(self, http, account):
+    @pytest.mark.parametrize("plan", db.OFFERED_PLANS)
+    def test_every_offer_is_for_one_site(self, http, account, plan):
+        db.set_client_plan(account["first_id"], plan)
         response = http.post("/clients/me/workspaces", headers=account["auth"])
         assert response.status_code == 403
         assert "plan limit" in response.json()["detail"].lower()
         workspaces = http.get("/clients/me/workspaces", headers=account["auth"]).json()
         assert [w["id"] for w in workspaces] == [account["first_id"]]
 
-    def test_pro_plan_can_create_and_switch_between_workspaces(self, http, account):
-        db.set_client_plan(account["first_id"], db.PLAN_PRO)
+    def test_the_internal_plan_can_create_and_switch_between_workspaces(self, http, account):
+        db.set_client_plan(account["first_id"], db.PLAN_UNLIMITED)
 
         created = http.post("/clients/me/workspaces", headers=account["auth"])
         assert created.status_code == 201, created.text
@@ -112,7 +114,7 @@ class TestMultiWorkspace:
 
         workspaces = http.get("/clients/me/workspaces", headers=account["auth"]).json()
         assert [w["id"] for w in workspaces] == [account["first_id"], second["client_id"]]  # oldest first
-        assert workspaces[1]["plan"] == db.PLAN_FREE  # a new workspace starts Free, independent of the one that unlocked it
+        assert workspaces[1]["plan"] == db.PLAN_FREE  # a new workspace starts on Basic, independent of the one that unlocked it
 
         # No X-Workspace-Id: every call still defaults to the primary (first) workspace -
         # unchanged behavior for every dashboard call written before multi-workspace existed.
@@ -132,15 +134,6 @@ class TestMultiWorkspace:
         other_id, _secret, _public = db.create_client_for_supabase_user("other-account", "supabase-user-someone-else")
         response = http.get("/clients/me", headers={**account["auth"], "X-Workspace-Id": str(other_id)})
         assert response.status_code == 403
-
-    def test_pro_workspace_limit_is_enforced_once_reached(self, http, account):
-        db.set_client_plan(account["first_id"], db.PLAN_PRO)
-        limit = db.get_plan_limits(db.PLAN_PRO)["workspace_limit"]
-        for _ in range(limit - 1):  # one already exists (account["first_id"])
-            assert http.post("/clients/me/workspaces", headers=account["auth"]).status_code == 201
-        over_limit = http.post("/clients/me/workspaces", headers=account["auth"])
-        assert over_limit.status_code == 403
-        assert "plan limit" in over_limit.json()["detail"].lower()
 
 
 class TestIndexItems:
@@ -256,7 +249,7 @@ class TestIndexItems:
         monkeypatch.setitem(db.PLAN_LIMITS[db.PLAN_FREE], "product_limit", 1)
         http.put("/clients/me/indexes/shoes/items/a", headers=workspace["auth"], json={"title": "First"})
         blocked = http.put("/clients/me/indexes/shoes/items/b", headers=workspace["auth"], json={"title": "Second"})
-        assert blocked.status_code == 403 and "product limit reached" in blocked.json()["detail"].lower()
+        assert blocked.status_code == 403 and "1 products max" in blocked.json()["detail"].lower()
 
     def test_delete_one_item(self, http, workspace):
         self._push(http, workspace["secret"], "shoes", 2)

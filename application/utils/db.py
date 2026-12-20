@@ -99,24 +99,28 @@ ADMIN = "admin"
 DEMO_CLIENT_ID = 1
 
 # Plan names are the only vocabulary PLAN_LIMITS understands. "free" is the only plan a
-# self-service signup can reach today; "pro" is the first self-service paid step up (more
-# orders per month, more catalogs, a real sync cadence instead of once/day) - not wired to billing
+# self-service signup can reach today (people read it as "Basic" / « Basique »: LIKYLY never says
+# "free" of its offers); "pro" is the first paid step up (a bigger catalog, more of them, a real
+# sync cadence instead of once/day) - not wired to billing
 # yet, so today an admin grants it the same way as "unlimited" (PATCH /admin/clients/{id}),
 # but the limits themselves are real and enforced. "unlimited" stays reserved for the demo
 # client and pilot customers with no cap at all.
 PLAN_FREE = "free"
 PLAN_PRO = "pro"
-# Pro Max: Pro, plus an hour on a call to install LIKYLY together - the limits are Pro's.
+# Pro Max: above Pro on every figure, its support requests answered first, and an hour on a call to
+# install LIKYLY together.
 PLAN_PRO_MAX = "pro_max"
 PLAN_UNLIMITED = "unlimited"
+OFFERED_PLANS = (PLAN_FREE, PLAN_PRO, PLAN_PRO_MAX)
 VALID_PLANS = {PLAN_FREE, PLAN_PRO, PLAN_PRO_MAX, PLAN_UNLIMITED}
 
 PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
     PLAN_FREE: {
-        # Plans differ by the shop's size - its orders per month, like Wiser or LimeSpot - not by
-        # the catalog: every plan takes the whole catalog. product_limit stays only as a technical
-        # guard against a runaway import (the same on Free and Pro), never as a selling point.
-        "product_limit": 50_000,
+        # The size of the shop: its products, all catalogs together (decided 2026-12-20: 50, 2,000,
+        # 10,000 - half the Shopify stores have fewer than 50 products, and Pro and Pro Max sit at
+        # the tiers of recommendation apps of their price). Accounts opened before that keep the
+        # limit they signed up with: read it with get_client_limits, never from here.
+        "product_limit": 50,
         # Orders the workspace sent LIKYLY this calendar month (UTC). A soft limit: past it,
         # recommendations keep working and the console says Pro is needed - nothing is cut
         # while there is no billing.
@@ -126,25 +130,39 @@ PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
         "manual_training_daily_limit": 1,
         "auto_retrain_daily_limit": 1,
         "manual_sync_daily_limit": 1,
+        # One site per account, on every plan: a workspace is a site, in all its languages and
+        # currencies (the shop draws the products, LIKYLY only picks them).
         "workspace_limit": 1,
         # The revenue dashboard (daily trend, revenue per block, best products) is free: what
         # most recommendation apps charge for, and the proof LIKYLY pays for itself. Pro keeps
-        # the longer history, more catalogs, sources, syncs, trainings and workspaces, and the
-        # session mix for anonymous visitors on a product page (SESSION_BLEND_PLANS in
-        # placement_service.py) - never a bigger catalog.
+        # the longer history, more products, catalogs, syncs and trainings, and the session mix for
+        # anonymous visitors on a product page (SESSION_BLEND_PLANS in placement_service.py).
         "analytics_window_days": 30,
         "analytics_detail": True,
     },
     PLAN_PRO: {
-        "product_limit": 50_000,
+        "product_limit": 2_000,
         "monthly_order_limit": 500,
+        # A catalog is fed by one source (data_source_service._check_one_source): as many of each.
         "index_limit": 5,
-        "data_source_limit": 10,
+        "data_source_limit": 5,
         "manual_training_daily_limit": 5,
         "auto_retrain_daily_limit": 5,
         "manual_sync_daily_limit": 24,
-        "workspace_limit": 5,
+        "workspace_limit": 1,
         "analytics_window_days": 90,
+        "analytics_detail": True,
+    },
+    PLAN_PRO_MAX: {
+        "product_limit": 10_000,
+        "monthly_order_limit": 500,
+        "index_limit": 10,
+        "data_source_limit": 10,
+        "manual_training_daily_limit": 10,
+        "auto_retrain_daily_limit": 10,
+        "manual_sync_daily_limit": 24,
+        "workspace_limit": 1,
+        "analytics_window_days": 365,  # visitor data is kept 13 months (retention.py)
         "analytics_detail": True,
     },
     PLAN_UNLIMITED: {
@@ -160,7 +178,11 @@ PLAN_LIMITS: dict[str, dict[str, Optional[int]]] = {
         "analytics_detail": True,
     },
 }
-PLAN_LIMITS[PLAN_PRO_MAX] = dict(PLAN_LIMITS[PLAN_PRO])
+
+# The product limits per plan came in on this day; every account opened before keeps the 50,000 it
+# signed up with, whatever its plan (nobody loses room they already had).
+PRODUCT_LIMITS_SINCE = datetime(2026, 12, 20, tzinfo=timezone.utc)
+EARLIER_PRODUCT_LIMIT = 50_000
 
 # A hard floor between two sync triggers on the *same* data source - unlike the limits above,
 # this isn't a plan perk (it's not lifted by "manual_sync_daily_limit": None either) but an
@@ -186,26 +208,21 @@ def get_plan_limits(plan: str) -> dict[str, Optional[int]]:
 # agent that hits a cap can tell the user exactly where to go.
 UPGRADE_URL = "https://likyly.com/account/upgrade"
 
-_PLAN_DISPLAY_NAMES = {PLAN_FREE: "Free", PLAN_PRO: "Pro", PLAN_PRO_MAX: "Pro Max", PLAN_UNLIMITED: "Unlimited"}
+_PLAN_DISPLAY_NAMES = {PLAN_FREE: "Basic", PLAN_PRO: "Pro", PLAN_PRO_MAX: "Pro Max", PLAN_UNLIMITED: "Unlimited"}
 
 
 def plan_display_name(plan: str) -> str:
-    """"Free", "Pro", "Unlimited" - an unrecognized plan string reads as Free, like get_plan_limits."""
-    return _PLAN_DISPLAY_NAMES.get(plan, "Free")
+    """"Basic", "Pro", "Unlimited" - an unrecognized plan string reads as Basic, like get_plan_limits."""
+    return _PLAN_DISPLAY_NAMES.get(plan, "Basic")
 
 
 def plan_limit_message(plan: str, what: str) -> str:
-    """"Free plan limit reached: 1 catalog max. Request the Pro plan: https://..." - `what` is the
-    "1 catalog max" part. The plan name is real (a Pro workspace at its cap isn't told it is on Free)."""
-    name = _PLAN_DISPLAY_NAMES.get(plan, "Free")
-    hint = "Request the Pro plan to raise it" if plan == PLAN_FREE else "Contact us to raise it"
+    """"Basic plan limit reached: 1 catalog max. Request the Pro plan: https://..." - `what` is the
+    "1 catalog max" part. The plan name is real (a Pro workspace at its cap isn't told it is on Basic)."""
+    name = plan_display_name(plan)
+    above = {PLAN_FREE: "Pro", PLAN_PRO: "Pro Max"}.get(plan)
+    hint = f"Request the {above} plan to raise it" if above else "Contact us to raise it"
     return f"{name} plan limit reached: {what}. {hint}: {UPGRADE_URL}"
-
-
-def product_guard_message(limit: int) -> str:
-    """The product guard (PLAN_LIMITS' product_limit) is the same on Free and Pro - a technical
-    guard against a runaway import, not a plan limit - so its refusal never suggests Pro raises it."""
-    return f"Product limit reached: LIKYLY takes up to {limit:,} products per workspace, on every plan. Contact us to raise it: {UPGRADE_URL}"
 
 
 # A tenant's own event types ("purchase", "reservation", "watch", ...) aren't a fixed
@@ -314,7 +331,7 @@ class ClientModel(Base):
     # Set only for clients created through the self-service website (Supabase auth) -
     # null for clients created directly via create_client.py (e.g. this demo's own key).
     # Not unique: one account can own several workspaces (see list_clients_by_supabase_user_id) -
-    # the Free plan just caps how many via workspace_limit, enforced at creation time, not here.
+    # every plan caps how many via workspace_limit, enforced at creation time, not here.
     supabase_user_id = Column(String, nullable=True, index=True)
     # Kept in sync from the Supabase session JWT on every self-service /clients/me call
     # (see get_or_create_my_client) - not fetched live via the Supabase Admin API, so no
@@ -1216,6 +1233,22 @@ def set_client_plan(client_id: int, plan: str) -> bool:
         session.commit()
     hot_cache.drop("plan", client_id)
     return result > 0
+
+
+def get_client_limits(client_id: int) -> dict[str, Optional[int]]:
+    """This account's own limits: its plan's, with the product limit it signed up with when it was
+    opened before the plans had one (PRODUCT_LIMITS_SINCE)."""
+    limits = dict(get_plan_limits(get_client_plan(client_id)))
+    opened = hot_cache.get_or_load(("opened", client_id), lambda: _load_client_created_at(client_id))
+    if limits["product_limit"] is not None and opened is not None and opened < PRODUCT_LIMITS_SINCE:
+        limits["product_limit"] = max(limits["product_limit"], EARLIER_PRODUCT_LIMIT)
+    return limits
+
+
+def _load_client_created_at(client_id: int) -> Optional[datetime]:
+    with SessionLocal() as session:
+        client = session.get(ClientModel, client_id)
+        return client.created_at if client else None
 
 
 # Debounces last_used_at writes so a busy client doesn't cause one on every single

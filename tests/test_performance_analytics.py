@@ -115,12 +115,25 @@ def test_a_past_date_range_is_honored_not_just_the_last_n_days(http, workspace):
     # start/end past-dated relative to today - not seeded activity, just confirms the endpoint
     # actually uses the requested window instead of always defaulting to "now".
     db.set_client_plan(workspace["client_id"], db.PLAN_PRO)
-    start, end = "2020-01-01", "2020-01-10"
+    today = db.utcnow().date()
+    start, end = ((today - timedelta(days=n)).isoformat() for n in (60, 50))
     response = http.get("/clients/me/analytics/summary", params={"start": start, "end": end}, headers=workspace["auth"])
     assert response.status_code == 200, response.text
     body = response.json()
     assert (body["start"], body["end"]) == (start, end)
-    assert body["recommendations_served"] == 0  # nothing happened in Jan 2020 for this brand-new tenant
+    assert body["recommendations_served"] == 0  # nothing happened then for this brand-new tenant
+
+
+@pytest.mark.parametrize("plan, days", [(db.PLAN_FREE, 30), (db.PLAN_PRO, 90), (db.PLAN_PRO_MAX, 365)])
+def test_days_older_than_the_plans_history_cannot_be_read(http, workspace, plan, days):
+    # The history is the last 30, 90 or 365 days counted from today: asking for an older period
+    # doesn't slide the window back in time.
+    db.set_client_plan(workspace["client_id"], plan)
+    today = db.utcnow().date()
+    oldest = (today - timedelta(days=days - 1)).isoformat()
+    asked = {"start": (today - timedelta(days=days + 40)).isoformat(), "end": (today - timedelta(days=days + 10)).isoformat()}
+    body = http.get("/clients/me/analytics/summary", params=asked, headers=workspace["auth"]).json()
+    assert (body["start"], body["end"]) == (oldest, oldest)
 
 
 def test_detail_with_revenue_is_free(http, workspace):

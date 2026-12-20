@@ -336,6 +336,25 @@ def test_sync_daily_limit_on_free_plan(http, monkeypatch):
     assert "plan limit" in over_limit.json()["detail"].lower()
 
 
+def test_a_catalog_has_one_source_on_every_plan(http):
+    tenant = make_tenant(db.PLAN_PRO)
+
+    def create(name, catalog):
+        return http.post("/data-sources", headers=tenant.secret, json={
+            "name": name, "type": "rest_api", "product_type": catalog,
+            "config": {"base_url": "https://example.invalid/products", "items_path": "products"},
+        })
+
+    assert create("store", "shoes").status_code == 201
+    other = create("blog", "articles").json()
+    refused = create("again", "shoes")
+    assert refused.status_code == 422 and "already fed by the data source 'store'" in refused.json()["detail"]
+    moved = http.patch(f"/data-sources/{other['id']}", headers=tenant.secret, json={"product_type": "shoes"})
+    assert moved.status_code == 422 and "a catalog has one source" in moved.json()["detail"]
+    # Its own catalog named again is no move.
+    assert http.patch(f"/data-sources/{other['id']}", headers=tenant.secret, json={"product_type": "articles", "name": "blog 2"}).status_code == 200
+
+
 def test_data_source_limit_on_free_plan(http):
     # Free plan: one catalog connection max - a second one is a 403 (plan cap), not queued.
     free_tenant = make_tenant(db.PLAN_FREE)

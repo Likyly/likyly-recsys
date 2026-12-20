@@ -57,7 +57,7 @@ encore).
 
 - Template officiel Shopify CLI (React Router, Node), configuration dans `shopify.app.toml`
   (installation gérée par Shopify, scopes `read_products`, plus `read_orders` si on veut les
-  meilleures ventes, voir « Plan Free »).
+  meilleures ventes, voir « Offre Basique »).
 - Hébergée sur le droplet (Docker derrière Caddy, `shopify.likyly.com`). Base pour les sessions
   Shopify et le lien boutique → clés LIKYLY (clé secrète chiffrée).
 - **Écrans de l'admin** (Polaris), les mêmes onglets que WordPress :
@@ -123,13 +123,13 @@ encore).
 4. **Plus tard** : réécrire le connecteur `shopify` en GraphQL. Il n'est pas bloquant pour l'app,
    mais REST finira par disparaître aussi pour les apps personnalisées.
 
-## Plan Free : tout le catalogue, limité en commandes
+## Offre Basique : 50 produits
 
-Depuis le 2026-11-28, les plans ne se distinguent plus par le nombre de produits (aucune app
-concurrente ne le limite) mais par la taille de la boutique : **50 commandes par mois en Free**,
-500 en Pro. La limite est souple tant qu'il n'y a pas de facturation : au-delà, rien n'est
-coupé, la console et l'app indiquent que Pro est nécessaire. `product_limit` reste un garde-fou
-technique de 50 000 produits, identique en Free et en Pro.
+Depuis le 2026-12-20, les offres se distinguent par la taille de la boutique, en produits :
+**50 en Basique**, 2 000 en Pro, 10 000 en Pro Max (tous catalogues confondus). Les comptes ouverts
+avant gardent 50 000 produits. Au-delà, les nouveaux produits sont refusés, ceux déjà envoyés
+restent à jour. Les commandes par mois (50 en Basique, 500 en Pro et Pro Max) restent une limite
+souple : rien n'est coupé.
 
 ## Étapes
 
@@ -149,4 +149,4 @@ technique de 50 000 produits, identique en Free et en Pro.
    de confidentialité, compte LIKYLY de test sans 2FA, instructions de test. Compter 1 à 3 semaines
    de revue.
 
-À trancher avant l'étape 2 : le nom affiché sur l'App Store, et la règle du plan Free ci-dessus.
+À trancher avant l'étape 2 : le nom affiché sur l'App Store, et la règle de l'offre Basique ci-dessus.

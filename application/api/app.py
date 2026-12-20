@@ -103,7 +103,7 @@ from db import (
     list_product_types_for_client, get_client_plan, set_client_plan,
     list_catalog_names, catalog_labels, save_catalog, forget_catalog,
     get_client_event_types, upsert_client_event_type, delete_client_event_type, list_catalogs_for_client,
-    EVENT_TIER_WEIGHTS, MANUAL, AUTO, VALID_PLANS, PLAN_FREE, PLAN_PRO, get_plan_limits, plan_limit_message, utcnow,
+    EVENT_TIER_WEIGHTS, MANUAL, AUTO, OFFERED_PLANS, VALID_PLANS, PLAN_FREE, PLAN_PRO, get_plan_limits, plan_limit_message, utcnow,
     plan_display_name, UPGRADE_URL,
     KIND_ITEM, KIND_USER, resolve_internal_ids, product_exists,
     get_recent_viewed_work_ids,
@@ -262,7 +262,7 @@ tags_metadata = [
         "description": (
             "Recommendation performance and plan usage, for an integration that holds the secret "
             "key or a developer key with the `analytics:read` scope (e.g. a CMS plugin's "
-            "dashboard) - never the public key. The window is clamped to the plan (Free: 30 days, "
+            "dashboard) - never the public key. The window is clamped to the plan (Basic: 30 days, "
             "Pro: 90). Every plan gets everything: totals, the per-placement breakdown, the daily "
             "trend with revenue, the top items and the plan's usage."
         ),
@@ -932,9 +932,9 @@ async def list_my_workspaces(supabase_user_id: str = Depends(get_current_supabas
 @app.post("/clients/me/workspaces", tags=["selfServiceClient"], response_model=ClientSelf, status_code=201, summary="Create an additional workspace", responses=_errors(401, 403, 404))
 async def create_my_workspace(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
     """Creates a new, independent workspace owned by this same account - its own catalogs, keys
-    and plan (starts on Free), not a copy of the current one. Gated by the *currently selected*
-    workspace's plan: Free allows exactly one workspace total (workspace_limit=1, i.e. none
-    beyond the one already owned); Pro raises the cap - see /clients/me/plans. Same response
+    and plan (starts on Basic), not a copy of the current one. Gated by the *currently selected*
+    workspace's plan: a workspace is a site, and every offer is for one site (workspace_limit=1,
+    i.e. none beyond the one already owned); only the internal `unlimited` plan has no cap. Same response
     shape as POST /clients/me's creation branch: a fresh key pair, shown once."""
     current_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
     plan = get_client_plan(current_id)
@@ -1058,8 +1058,8 @@ async def upsert_my_index_item(
 ):
     """Edits one item from the "Catalogue" browser - same idempotent create-or-replace semantics
     as PUT /items/{item_id} (the secret-key equivalent this mirrors), the whole item is the body.
-    A brand-new item here also counts against the product guard (50,000 per workspace, the same
-    on every plan), same as any other write path - see PlanLimitError below."""
+    A brand-new item here also counts against the plan's product limit (the whole workspace's,
+    all catalogs together), same as any other write path - see PlanLimitError below."""
     client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
     try:
         created = upsert_item(client_id, index_name, item_id, payload)
@@ -1119,7 +1119,7 @@ async def get_my_index_similarity(index_name: IndexNamePath, request: Request, s
 
 @app.put("/clients/me/indexes/{index_name}/similarity", tags=["selfServiceClient"], response_model=CatalogSimilarity, summary="Choose what counts in a catalog's similarity", responses=_errors(401, 403, 404, 422))
 async def save_my_index_similarity(index_name: IndexNamePath, payload: CatalogSimilarityUpdate, request: Request, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
-    """Pro plan (403 on Free), 10 characteristics at most. Applies at once to the recommendations
+    """Pro plan (403 on Basic), 10 characteristics at most. Applies at once to the recommendations
     that rank items by likeness (similar content, session, hybrid) - not to the trained model,
     which learns from what visitors do."""
     client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
@@ -1222,7 +1222,7 @@ async def get_my_analytics_summary(
 ):
     """Recommendations served, impressions, clicks and CTR - the "Performance" page's summary
     cards, always available on any plan. The [start, end] range is server-clamped to this
-    workspace's plan (Free: 30-day span, Pro: 90) regardless of what was asked for - never trust
+    workspace's plan (Basic: the last 30 days, Pro: 90, Pro Max: 365) regardless of what was asked for - never trust
     the client's requested range beyond the plan's own cap, same principle as every other limit
     here. A LIKYLY admin gets Pro's window (see _analytics_plan)."""
     client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
@@ -1358,12 +1358,12 @@ async def get_my_usage(supabase_user_id: str = Depends(get_current_supabase_user
     client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
     return _usage_summary(client_id)
 
-@app.get("/clients/me/plans", tags=["selfServiceClient"], response_model=List[PlanLimits], summary="Compare the Free and Pro plans", responses=_errors(401))
+@app.get("/clients/me/plans", tags=["selfServiceClient"], response_model=List[PlanLimits], summary="Compare the plans", responses=_errors(401))
 async def list_plans(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
-    """What each self-service plan allows, straight from the limits the API enforces - so the
+    """What each plan allows, straight from the limits the API enforces - so the
     upgrade page can show what Pro adds without hard-coding numbers that would drift. `null` =
     no cap. The internal `unlimited` plan (demo/pilot accounts) is not offered."""
-    return [{"plan": plan, **get_plan_limits(plan)} for plan in (PLAN_FREE, PLAN_PRO)]
+    return [{"plan": plan, **get_plan_limits(plan)} for plan in OFFERED_PLANS]
 
 @app.post(
     "/clients/me/upgrade-request", tags=["selfServiceClient"], response_model=UpgradeRequestReceived, status_code=201,
@@ -1447,7 +1447,7 @@ async def get_my_data_source_fields(data_source_id: int, supabase_user_id: str =
 
 @app.put("/clients/me/data-sources/{data_source_id}/field-mapping", tags=["selfServiceClient"], response_model=DataSource, summary="Choose what LIKYLY reads in the products", responses=_errors(401, 403, 404, 422))
 async def save_my_field_mapping(data_source_id: int, payload: FieldMappingIn, request: Request, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
-    """Pro plan (403 on Free). The whole mapping is replaced: the product's own fields (title,
+    """Pro plan (403 on Basic). The whole mapping is replaced: the product's own fields (title,
     description, price...) and its characteristics (`attributes`, 50 at most). It applies to every
     product at the next sync, or the next push. The field that identifies a product can't change
     here - every product would be created a second time."""
@@ -2334,7 +2334,7 @@ def items_upsert(
     """Idempotent upsert: the body is the whole item, sent as often as you like. `201` when
     the item was created, `200` when an existing one was replaced. Only `title` is required;
     `description` and `properties.category` feed content-based similarity. Secret key only.
-    Only brand-new items count against the product guard (50,000 per workspace, the same on every plan)."""
+    Only brand-new items count against the plan's product limit (Basic 50, Pro 2,000, Pro Max 10,000, all catalogs together)."""
     try:
         created = upsert_item(client_id, data_product_type, item_id, payload)
     except PlanLimitError as error:
@@ -2363,7 +2363,7 @@ def items_delete(item_id: ItemIdPath, data_product_type: Catalog, client_id: int
 )
 def items_import(payload: ItemImportRequest, data_product_type: Catalog, client_id: int = Depends(get_current_client_id)):
     """Batch upsert of up to 1000 items in one call - each entry behaves exactly like
-    `PUT /items/{item_id}`. An entry that fails (e.g. past the 50,000-product guard) is reported in
+    `PUT /items/{item_id}`. An entry that fails (e.g. past the plan's product limit) is reported in
     `errors` without failing the others. For a spreadsheet, the account page has a CSV
     import. Secret key only."""
     outcome = upsert_items_batch(client_id, data_product_type, payload.items)
@@ -2781,8 +2781,9 @@ def get_job_or_404_for_client(job_id: str, client_id: int) -> dict:
 def auto_retrain_skip_reason(skip: dict, language: str) -> str:
     if language == "fr" and "limit" in skip:
         plan = skip.get("plan", PLAN_FREE)
-        name = "gratuit" if plan == PLAN_FREE else plan_display_name(plan)
-        hint = f"Demandez le plan Pro pour l'augmenter : {UPGRADE_URL}" if plan == PLAN_FREE else f"Contactez-nous pour l'augmenter : {UPGRADE_URL}"
+        name = "Basique" if plan == PLAN_FREE else plan_display_name(plan)
+        above = {PLAN_FREE: "Pro", PLAN_PRO: "Pro Max"}.get(plan)
+        hint = f"Demandez le plan {above} pour l'augmenter : {UPGRADE_URL}" if above else f"Contactez-nous pour l'augmenter : {UPGRADE_URL}"
         return (f"Limite du plan {name} atteinte : {skip['limit']} réentraînement(s) automatique(s) par jour. {hint} - "
                 f"{skip['waiting']} nouvelles interactions attendent : le modèle se mettra à jour au réentraînement "
                 "automatique de demain.")

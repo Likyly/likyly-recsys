@@ -70,7 +70,7 @@ def test_oauth_token_never_reaches_the_runtime_surface(http, account):
 
 
 def test_consent_page_picks_the_workspace(http, account):
-    db.set_client_plan(account["first_id"], db.PLAN_PRO)
+    db.set_client_plan(account["first_id"], db.PLAN_UNLIMITED)  # the only plan with several workspaces
     second = http.post("/clients/me/workspaces", headers=account["session"]).json()["client_id"]
 
     chosen = http.put(f"/clients/me/oauth-grants/{OAUTH_CLIENT}", headers={**account["session"], "X-Workspace-Id": str(second)})

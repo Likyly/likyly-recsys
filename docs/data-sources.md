@@ -187,7 +187,7 @@ switch to a pull source on the public URL, or call the push endpoint from your o
 products change.
 
 An outdated source (old URL, old catalog) is fixed with `PATCH /data-sources/{id}` (MCP
-`update_data_source`) rather than replaced - the Free plan allows one source.
+`update_data_source`) rather than replaced: a catalog has one source, on every plan.
 `DELETE /data-sources/{id}` (`delete_data_source`) removes the configuration and its sync
 history, never the items already imported.
 

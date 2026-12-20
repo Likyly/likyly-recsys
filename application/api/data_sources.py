@@ -67,8 +67,8 @@ def list_source_types():
 def create_data_source(payload: DataSourceCreate, client_id: int = Depends(require_scope("sources:write"))):
     """Registers a new integration - doesn't fetch or write anything yet (see /test,
     /preview, /field-mapping, /sync). credentials (if any) are encrypted at rest and never
-    returned by any endpoint afterwards. Free plan: one data source max - upgrade to Pro
-    for more."""
+    returned by any endpoint afterwards. A catalog has one source (422 when it already has one), so a plan
+    allows as many sources as catalogs: Basic 1, Pro 5, Pro Max 10."""
     try:
         row, push_secret = service.create_data_source(client_id, payload)
     except service.ValidationError as error:

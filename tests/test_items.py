@@ -1,4 +1,6 @@
 """Items: string ids, upsert/get/list/delete, batch."""
+from datetime import timedelta
+
 import pytest
 
 import db
@@ -120,16 +122,36 @@ class TestBatch:
 
 
 class TestPlanLimit:
+    def test_each_plan_has_its_product_limit_and_earlier_accounts_keep_theirs(self, http, monkeypatch):
+        assert [db.PLAN_LIMITS[p]["product_limit"] for p in db.OFFERED_PLANS] == [50, 2_000, 10_000]
+        tenant = make_tenant(plan=db.PLAN_FREE)
+        batch = {"items": [{"item_id": str(i), "title": "t"} for i in range(52)]}
+        assert http.post("/items/import", params=Q, headers=tenant.secret, json=batch).json()["succeeded"] == 50
+        assert http.get("/analytics/plan", headers=tenant.secret).json()["usage"]["product_limit"] == 50
+
+        # An account opened before the plans had a product limit keeps the 50,000 it signed up with.
+        monkeypatch.setattr(db, "PRODUCT_LIMITS_SINCE", db.utcnow() + timedelta(days=1))
+        assert http.post("/items/import", params=Q, headers=tenant.secret, json=batch).json()["succeeded"] == 52
+        plan = http.get("/analytics/plan", headers=tenant.secret).json()
+        assert plan["limits"]["product_limit"] == plan["usage"]["product_limit"] == 50_000
+
+    def test_a_shopify_merchant_is_never_sent_to_an_offer_outside_shopify(self, http, monkeypatch):
+        tenant = make_tenant(plan=db.PLAN_FREE)
+        monkeypatch.setitem(db.PLAN_LIMITS[db.PLAN_FREE], "product_limit", 1)
+        monkeypatch.setattr("ingestion.get_platform_link", lambda client_id, platform: {"shop": "a.myshopify.com"})
+        result = http.post("/items/import", params=Q, headers=tenant.secret, json={"items": [{"item_id": str(i), "title": "t"} for i in range(2)]}).json()
+        message = result["errors"][0]["message"]
+        assert "up to 1 products" in message and "plan" not in message and "http" not in message
+
     def test_free_plan_caps_new_items_but_not_updates(self, http, monkeypatch):
         tenant = make_tenant(plan=db.PLAN_FREE)
-        # The real guard is 50,000 products: the same logic, on a smaller number.
+        # The real limit is 50 products: the same logic, on a smaller number.
         monkeypatch.setitem(db.PLAN_LIMITS[db.PLAN_FREE], "product_limit", 5)
         limit = 5
         result = http.post("/items/import", params=Q, headers=tenant.secret, json={"items": [{"item_id": str(i), "title": "t"} for i in range(limit + 3)]}).json()
         assert (result["succeeded"], result["failed"]) == (limit, 3)
-        # The same guard on every plan: the refusal never says Pro raises it.
-        assert "Product limit reached" in result["errors"][0]["message"] and "Pro plan" not in result["errors"][0]["message"]
+        assert "Basic plan limit reached: 5 products max. Request the Pro plan" in result["errors"][0]["message"]
 
         blocked = http.put("/items/brand-new", params=Q, headers=tenant.secret, json={"title": "t"})
-        assert blocked.status_code == 403 and "on every plan" in blocked.json()["detail"]
+        assert blocked.status_code == 403 and "5 products max" in blocked.json()["detail"]
         assert http.put("/items/0", params=Q, headers=tenant.secret, json={"title": "updated"}).status_code == 200

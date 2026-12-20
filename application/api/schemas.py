@@ -112,7 +112,7 @@ class BatchResult(BaseModel):
 
     model_config = ConfigDict(json_schema_extra={"examples": [{
         "received": 3, "succeeded": 2, "failed": 1,
-        "errors": [{"index": 2, "id": "SKU-OLD-9", "message": "Free plan limit reached: 1 catalog max"}],
+        "errors": [{"index": 2, "id": "SKU-OLD-9", "message": "Basic plan limit reached: 1 catalog max"}],
     }]})
 
 
@@ -807,7 +807,7 @@ class PlanLimits(BaseModel):
     plan: str
     index_limit: Optional[int] = None
     data_source_limit: Optional[int] = None
-    product_limit: Optional[int] = Field(default=None, description="Technical guard on the catalog size, the same on Free and Pro.")
+    product_limit: Optional[int] = Field(default=None, description="Products the workspace may hold, all its catalogs together. An account opened before 2026-12-20 keeps the 50,000 it signed up with (see `limits` / `usage`).")
     monthly_order_limit: Optional[int] = Field(default=None, description="Orders per calendar month this plan is for. Soft: past it nothing is cut.")
     manual_sync_daily_limit: Optional[int] = Field(default=None, description="Catalog synchronizations per day, per data source.")
     manual_training_daily_limit: Optional[int] = Field(default=None, description="Manual model trainings per day, per index.")
@@ -1861,7 +1861,7 @@ class AnalyticsKeyInfo(BaseModel):
 class AnalyticsPlanOut(BaseModel):
     """The account's plan, what it allows and what is used - e.g. "40 / 50 orders this month, Free"."""
     plan: str = Field(description="`free`, `pro` or `unlimited`.", examples=["free"])
-    plan_name: str = Field(description="Display name of the plan.", examples=["Free"])
+    plan_name: str = Field(description="Display name of the plan.", examples=["Basic"])
     limits: PlanLimits = Field(description="Everything the plan allows (`null` = no cap).")
     usage: ClientUsageSummary = Field(description="Current usage next to each capped quantity.")
     upgrade_url: str = Field(description="Where to ask for a higher plan.", examples=["https://likyly.com/account/upgrade"])

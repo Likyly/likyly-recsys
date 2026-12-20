@@ -108,7 +108,7 @@ def render_email(request_id: int, workspace: dict[str, Any], usage: dict[str, An
         f"  Catalogues : {cap(usage['index_count'], usage['index_limit'])}",
         f"  Sources de données : {cap(usage['data_source_count'], usage['data_source_limit'])}",
         f"  Commandes ce mois-ci : {cap(usage.get('order_count', 0), usage.get('order_limit'))}",
-        f"  Produits : {usage['product_count']}",
+        f"  Produits : {cap(usage['product_count'], usage.get('product_limit'))}",
         "",
         "ENTREPRISE",
         f"  Nom : {form['company_name']}",

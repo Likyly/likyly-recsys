@@ -50,15 +50,15 @@ def test_auto_retrain_skip_reason_follows_the_language(http, console, api):
     import db
     api._auto_retrain_skips[(console, "shoes")] = {
         "skipped_at": db.utcnow(), "limit": 1, "waiting": 60,
-        "reason": "Free plan limit reached: 1 automatic retrain(s) per day. 60 new interactions are waiting - "
+        "reason": "Basic plan limit reached: 1 automatic retrain(s) per day. 60 new interactions are waiting - "
                   "the model will catch up on tomorrow's automatic retrain, or upgrade your plan.",
     }
     try:
         french = http.get("/clients/me/models/status", params={"data_product_type": "shoes"}).json()
-        assert french["auto_retrain_skip_reason"].startswith("Limite du plan gratuit atteinte : 1 réentraînement")
+        assert french["auto_retrain_skip_reason"].startswith("Limite du plan Basique atteinte : 1 réentraînement")
         english = http.get("/clients/me/models/status", params={"data_product_type": "shoes"}, headers={"Accept-Language": "en"}).json()
-        assert english["auto_retrain_skip_reason"].startswith("Free plan limit reached: 1 automatic")
-        # A Pro workspace at its cap is told its real plan, never "the free plan".
+        assert english["auto_retrain_skip_reason"].startswith("Basic plan limit reached: 1 automatic")
+        # A Pro workspace at its cap is told its real plan, never "Basic".
         api._auto_retrain_skips[(console, "shoes")] = {"skipped_at": db.utcnow(), "plan": db.PLAN_PRO, "limit": 5, "waiting": 60, "reason": "Pro plan limit reached: 5 automatic retrain(s) per day."}
         french = http.get("/clients/me/models/status", params={"data_product_type": "shoes"}).json()
         assert french["auto_retrain_skip_reason"].startswith("Limite du plan Pro atteinte : 5 réentraînement")

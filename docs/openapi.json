@@ -1760,7 +1760,7 @@
           "plan_name": {
             "description": "Display name of the plan.",
             "examples": [
-              "Free"
+              "Basic"
             ],
             "title": "Plan Name",
             "type": "string"
@@ -2429,7 +2429,7 @@
               {
                 "id": "SKU-OLD-9",
                 "index": 2,
-                "message": "Free plan limit reached: 1 catalog max"
+                "message": "Basic plan limit reached: 1 catalog max"
               }
             ],
             "failed": 1,
@@ -6964,7 +6964,7 @@
                 "type": "null"
               }
             ],
-            "description": "Technical guard on the catalog size, the same on Free and Pro.",
+            "description": "Products the workspace may hold, all its catalogs together. An account opened before 2026-12-20 keeps the 50,000 it signed up with (see `limits` / `usage`).",
             "title": "Product Limit"
           },
           "workspace_limit": {
@@ -12069,7 +12069,7 @@
     },
     "/analytics/plan": {
       "get": {
-        "description": "The account's plan, everything it allows, and the current usage next to each capped\nquantity (orders this month, products, catalogs, data sources) - enough to show e.g.\n\"40 / 50 orders this month, Free\"\nand which analytics this plan includes (`limits.analytics_window_days`,\n`limits.analytics_detail`). Also Free and Pro side by side (`plans`), the workspace and the\nkey the call was made with (never its value) - what `/likyly-info` shows. Every plan.",
+        "description": "The account's plan, everything it allows, and the current usage next to each capped\nquantity (orders this month, products, catalogs, data sources) - enough to show e.g.\n\"40 / 50 products, Basic\"\nand which analytics this plan includes (`limits.analytics_window_days`,\n`limits.analytics_detail`). Also Basic, Pro and Pro Max side by side (`plans`), the workspace and the\nkey the call was made with (never its value) - what `/likyly-info` shows. Every plan.",
         "operationId": "analytics_plan",
         "responses": {
           "200": {
@@ -12316,7 +12316,7 @@
     },
     "/analytics/summary": {
       "get": {
-        "description": "Recommendations served, impressions, clicks and CTR over the window - every plan. The\nwindow defaults to the last 7 days and is clamped to the plan (Free: 30 days, Pro: 90);\n`start`, `end`, `window_days` and `plan` in the answer say what was actually used.",
+        "description": "Recommendations served, impressions, clicks and CTR over the window - every plan. The\nwindow defaults to the last 7 days and is clamped to the plan (Basic: the last 30 days, Pro: 90, Pro Max: 365);\n`start`, `end`, `window_days` and `plan` in the answer say what was actually used.",
         "operationId": "analytics_summary",
         "parameters": [
           {
@@ -13046,7 +13046,7 @@
     },
     "/clients/me/analytics/summary": {
       "get": {
-        "description": "Recommendations served, impressions, clicks and CTR - the \"Performance\" page's summary\ncards, always available on any plan. The [start, end] range is server-clamped to this\nworkspace's plan (Free: 30-day span, Pro: 90) regardless of what was asked for - never trust\nthe client's requested range beyond the plan's own cap, same principle as every other limit\nhere. A LIKYLY admin gets Pro's window (see _analytics_plan).",
+        "description": "Recommendations served, impressions, clicks and CTR - the \"Performance\" page's summary\ncards, always available on any plan. The [start, end] range is server-clamped to this\nworkspace's plan (Basic: the last 30 days, Pro: 90, Pro Max: 365) regardless of what was asked for - never trust\nthe client's requested range beyond the plan's own cap, same principle as every other limit\nhere. A LIKYLY admin gets Pro's window (see _analytics_plan).",
         "operationId": "get_my_analytics_summary",
         "parameters": [
           {
@@ -13498,7 +13498,7 @@
     },
     "/clients/me/data-sources/{data_source_id}/field-mapping": {
       "put": {
-        "description": "Pro plan (403 on Free). The whole mapping is replaced: the product's own fields (title,\ndescription, price...) and its characteristics (`attributes`, 50 at most). It applies to every\nproduct at the next sync, or the next push. The field that identifies a product can't change\nhere - every product would be created a second time.",
+        "description": "Pro plan (403 on Basic). The whole mapping is replaced: the product's own fields (title,\ndescription, price...) and its characteristics (`attributes`, 50 at most). It applies to every\nproduct at the next sync, or the next push. The field that identifies a product can't change\nhere - every product would be created a second time.",
         "operationId": "save_my_field_mapping",
         "parameters": [
           {
@@ -16270,7 +16270,7 @@
         ]
       },
       "put": {
-        "description": "Edits one item from the \"Catalogue\" browser - same idempotent create-or-replace semantics\nas PUT /items/{item_id} (the secret-key equivalent this mirrors), the whole item is the body.\nA brand-new item here also counts against the product guard (50,000 per workspace, the same\non every plan), same as any other write path - see PlanLimitError below.",
+        "description": "Edits one item from the \"Catalogue\" browser - same idempotent create-or-replace semantics\nas PUT /items/{item_id} (the secret-key equivalent this mirrors), the whole item is the body.\nA brand-new item here also counts against the plan's product limit (the whole workspace's,\nall catalogs together), same as any other write path - see PlanLimitError below.",
         "operationId": "upsert_my_index_item",
         "parameters": [
           {
@@ -16534,7 +16534,7 @@
         ]
       },
       "put": {
-        "description": "Pro plan (403 on Free), 10 characteristics at most. Applies at once to the recommendations\nthat rank items by likeness (similar content, session, hybrid) - not to the trained model,\nwhich learns from what visitors do.",
+        "description": "Pro plan (403 on Basic), 10 characteristics at most. Applies at once to the recommendations\nthat rank items by likeness (similar content, session, hybrid) - not to the trained model,\nwhich learns from what visitors do.",
         "operationId": "save_my_index_similarity",
         "parameters": [
           {
@@ -18092,7 +18092,7 @@
     },
     "/clients/me/plans": {
       "get": {
-        "description": "What each self-service plan allows, straight from the limits the API enforces - so the\nupgrade page can show what Pro adds without hard-coding numbers that would drift. `null` =\nno cap. The internal `unlimited` plan (demo/pilot accounts) is not offered.",
+        "description": "What each plan allows, straight from the limits the API enforces - so the\nupgrade page can show what Pro adds without hard-coding numbers that would drift. `null` =\nno cap. The internal `unlimited` plan (demo/pilot accounts) is not offered.",
         "operationId": "list_plans",
         "parameters": [
           {
@@ -18174,7 +18174,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Compare the Free and Pro plans",
+        "summary": "Compare the plans",
         "tags": [
           "selfServiceClient"
         ]
@@ -19388,7 +19388,7 @@
         ]
       },
       "post": {
-        "description": "Creates a new, independent workspace owned by this same account - its own catalogs, keys\nand plan (starts on Free), not a copy of the current one. Gated by the *currently selected*\nworkspace's plan: Free allows exactly one workspace total (workspace_limit=1, i.e. none\nbeyond the one already owned); Pro raises the cap - see /clients/me/plans. Same response\nshape as POST /clients/me's creation branch: a fresh key pair, shown once.",
+        "description": "Creates a new, independent workspace owned by this same account - its own catalogs, keys\nand plan (starts on Basic), not a copy of the current one. Gated by the *currently selected*\nworkspace's plan: a workspace is a site, and every offer is for one site (workspace_limit=1,\ni.e. none beyond the one already owned); only the internal `unlimited` plan has no cap. Same response\nshape as POST /clients/me's creation branch: a fresh key pair, shown once.",
         "operationId": "create_my_workspace",
         "parameters": [
           {
@@ -19544,7 +19544,7 @@
         "x-required-key": "scope:sources:read"
       },
       "post": {
-        "description": "Registers a new integration - doesn't fetch or write anything yet (see /test,\n/preview, /field-mapping, /sync). credentials (if any) are encrypted at rest and never\nreturned by any endpoint afterwards. Free plan: one data source max - upgrade to Pro\nfor more.",
+        "description": "Registers a new integration - doesn't fetch or write anything yet (see /test,\n/preview, /field-mapping, /sync). credentials (if any) are encrypted at rest and never\nreturned by any endpoint afterwards. A catalog has one source (422 when it already has one), so a plan\nallows as many sources as catalogs: Basic 1, Pro 5, Pro Max 10.",
         "operationId": "create_data_source",
         "requestBody": {
           "content": {
@@ -23301,7 +23301,7 @@
     },
     "/items/import": {
       "post": {
-        "description": "Batch upsert of up to 1000 items in one call - each entry behaves exactly like\n`PUT /items/{item_id}`. An entry that fails (e.g. past the 50,000-product guard) is reported in\n`errors` without failing the others. For a spreadsheet, the account page has a CSV\nimport. Secret key only.",
+        "description": "Batch upsert of up to 1000 items in one call - each entry behaves exactly like\n`PUT /items/{item_id}`. An entry that fails (e.g. past the plan's product limit) is reported in\n`errors` without failing the others. For a spreadsheet, the account page has a CSV\nimport. Secret key only.",
         "operationId": "items_import",
         "parameters": [
           {
@@ -23620,7 +23620,7 @@
         "x-required-key": "secret"
       },
       "put": {
-        "description": "Idempotent upsert: the body is the whole item, sent as often as you like. `201` when\nthe item was created, `200` when an existing one was replaced. Only `title` is required;\n`description` and `properties.category` feed content-based similarity. Secret key only.\nOnly brand-new items count against the product guard (50,000 per workspace, the same on every plan).",
+        "description": "Idempotent upsert: the body is the whole item, sent as often as you like. `201` when\nthe item was created, `200` when an existing one was replaced. Only `title` is required;\n`description` and `properties.category` feed content-based similarity. Secret key only.\nOnly brand-new items count against the plan's product limit (Basic 50, Pro 2,000, Pro Max 10,000, all catalogs together).",
         "operationId": "items_upsert",
         "parameters": [
           {
@@ -25803,7 +25803,7 @@
       "name": "placements"
     },
     {
-      "description": "Recommendation performance and plan usage, for an integration that holds the secret key or a developer key with the `analytics:read` scope (e.g. a CMS plugin's dashboard) - never the public key. The window is clamped to the plan (Free: 30 days, Pro: 90). Every plan gets everything: totals, the per-placement breakdown, the daily trend with revenue, the top items and the plan's usage.",
+      "description": "Recommendation performance and plan usage, for an integration that holds the secret key or a developer key with the `analytics:read` scope (e.g. a CMS plugin's dashboard) - never the public key. The window is clamped to the plan (Basic: 30 days, Pro: 90). Every plan gets everything: totals, the per-placement breakdown, the daily trend with revenue, the top items and the plan's usage.",
       "name": "analytics"
     },
     {

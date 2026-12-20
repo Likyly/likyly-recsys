@@ -73,10 +73,9 @@ def test_request_is_stored_and_emailed_to_the_team(http, account, mailbox):
     for expected in [
         "https://acme-store.example", "E-commerce", "Vente de chaussures de running en ligne.", "Camille Martin (CTO)",
         "10 000 à 100 000", "2 à 5 catalogues", "Toutes les heures", "En production, trafic établi", "On veut un index par pays.",
-        "Workspace : (nom non défini)", "Identifiant : li_0123456789abcdef (#", "Plan actuel : free", "Catalogues : 0 / 1", "Sources de données : 0 / 1", "Produits : 0\n",
+        "Workspace : (nom non défini)", "Identifiant : li_0123456789abcdef (#", "Plan actuel : free", "Catalogues : 0 / 1", "Sources de données : 0 / 1", "Produits : 0 / 50\n",
     ]:
         assert expected in body, expected
-    assert "Produits : 0 /" not in body, "the product guard is the same on every plan: just the count"
 
     row = stored_request(account["client_id"])
     assert row.emailed_at is not None and row.email_error is None
@@ -218,7 +217,7 @@ class TestIndexLimit:
         blocked = http.put("/items/b", params={"data_product_type": "books"}, headers=tenant.secret, json={"title": "t"})
         assert blocked.status_code == 403
         detail = blocked.json()["detail"]
-        assert "Free plan limit reached: 1 catalog max" in detail and db.UPGRADE_URL in detail
+        assert "Basic plan limit reached: 1 catalog max" in detail and db.UPGRADE_URL in detail
 
         # The index it has stays fully usable: new items and updates.
         assert http.put("/items/c", params={"data_product_type": "shoes"}, headers=tenant.secret, json={"title": "t"}).status_code == 201
@@ -253,7 +252,7 @@ class TestIndexLimit:
 class TestTrainingLimits:
     """The daily training caps speak like every other limit: the workspace's real plan, the upgrade link."""
 
-    @pytest.mark.parametrize("plan, says", [(db.PLAN_FREE, "Free plan limit reached: 1 manual training run(s) per day"), (db.PLAN_PRO, "Pro plan limit reached: 5 manual training run(s) per day")])
+    @pytest.mark.parametrize("plan, says", [(db.PLAN_FREE, "Basic plan limit reached: 1 manual training run(s) per day"), (db.PLAN_PRO, "Pro plan limit reached: 5 manual training run(s) per day")])
     def test_manual_training_cap(self, api, monkeypatch, plan, says):
         from fastapi import BackgroundTasks, HTTPException
         tenant = make_tenant(plan=plan)
@@ -264,7 +263,7 @@ class TestTrainingLimits:
         assert refused.value.status_code == 429
         assert says in refused.value.detail and db.UPGRADE_URL in refused.value.detail
 
-    @pytest.mark.parametrize("plan, says", [(db.PLAN_FREE, "Free plan limit reached: 1 automatic retrain(s) per day"), (db.PLAN_PRO, "Pro plan limit reached: 5 automatic retrain(s) per day")])
+    @pytest.mark.parametrize("plan, says", [(db.PLAN_FREE, "Basic plan limit reached: 1 automatic retrain(s) per day"), (db.PLAN_PRO, "Pro plan limit reached: 5 automatic retrain(s) per day")])
     def test_automatic_retrain_cap(self, api, monkeypatch, plan, says):
         from fastapi import BackgroundTasks
         tenant = make_tenant(plan=plan)
@@ -336,7 +335,9 @@ def test_pro_max_has_everything_pro_has():
     import placement_service
     import recommender
 
-    assert db.get_plan_limits(db.PLAN_PRO_MAX) == db.get_plan_limits(db.PLAN_PRO)
+    pro, pro_max = db.get_plan_limits(db.PLAN_PRO), db.get_plan_limits(db.PLAN_PRO_MAX)
+    assert all(pro_max[key] >= pro[key] for key in pro)
+    assert (pro_max["product_limit"], pro_max["index_limit"], pro_max["analytics_window_days"]) == (10_000, 10, 365)
     assert db.plan_display_name(db.PLAN_PRO_MAX) == "Pro Max"
     for plans in (data_source_service.CHARACTERISTICS_PLANS, placement_service.SESSION_BLEND_PLANS, recommender.SIMILARITY_PLANS):
         assert db.PLAN_PRO_MAX in plans

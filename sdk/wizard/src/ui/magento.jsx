@@ -81,7 +81,7 @@ export function MagentoCatalogStep({ apiKey, dir, onDone, standalone = false }) 
   const [cli, setCli] = useState(() => (dir ? detectMagentoCli(dir, { commandExists }) : null));
   const [progress, setProgress] = useState({ step: "", line: "" });
   const auto = useRef(null); // { mode, storeCode, items, categories, credentials }
-  const [plan, setPlan] = useState(null); // { room, limit } when the store doesn't fit (LIKYLY's product guard, the same on every plan)
+  const [plan, setPlan] = useState(null); // { room, limit } when the store doesn't fit (the plan's product limit)
   const canRun = Boolean(dir) && hasModuleCommand(dir);
   const skip = () => onDone([{ level: "info", text: "Skipped. Connect the catalog later:", hint: LATER }], "skipped");
   const firstStage = canRun ? "how" : "store";
@@ -127,7 +127,7 @@ export function MagentoCatalogStep({ apiKey, dir, onDone, standalone = false }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once
   }, [stage]);
 
-  // bin/magento: enable the module, read the products; then check they fit under LIKYLY's product guard.
+  // bin/magento: enable the module, read the products; then check they fit under the plan's product limit.
   useEffect(() => {
     if (stage !== "creating") return;
     prepareMagentoStore({
