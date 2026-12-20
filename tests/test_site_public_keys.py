@@ -96,13 +96,13 @@ def test_another_workspace_cannot_revoke_a_key(http, auth, seeded):
     assert view(http, raw).status_code == 200
 
 
-def test_the_number_of_active_site_keys_is_capped(http, auth, monkeypatch):
-    monkeypatch.setattr(db, "MAX_SITE_PUBLIC_KEYS", 2)
+def test_the_number_of_active_site_keys_is_capped(http, auth):
+    # Three public keys in all, the workspace's own one included.
     http.post("/clients/me", headers=auth)
     first = http.post("/clients/me/public-keys", headers=auth, json={"name": "a"}).json()
     http.post("/clients/me/public-keys", headers=auth, json={"name": "b"})
     refused = http.post("/clients/me/public-keys", headers=auth, json={"name": "c"})
-    assert refused.status_code == 409 and "revoke" in refused.json()["detail"]
+    assert refused.status_code == 409 and "delete one" in refused.json()["detail"]
     http.delete(f"/clients/me/public-keys/{first['id']}", headers=auth)
     assert http.post("/clients/me/public-keys", headers=auth, json={"name": "c"}).status_code == 200
 

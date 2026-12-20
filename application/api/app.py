@@ -65,7 +65,7 @@ from schemas import (
     EventType, EventTypeCreate, EventTypeUpdate, ImportSummary, Item, ItemUpsert, ItemImportRequest, ItemDeleteRequest, BatchResult, ErrorResponse,
     UserUpsert, UserImportRequest, CatalogEraseRequest, CatalogErased, ShopifyLink, ShopifyLinkRequest, ShopifyConnectRequest, ShopifyConnectApproved, ShopifyConnectClaim, Event, EventBatch, EventResult, EventBatchResult,
     RecommendationRequest, RecommendationResponse,
-    DeveloperKey, DeveloperKeyCreate, DeveloperKeyCreated, SitePublicKey, SitePublicKeyCreate, SitePublicKeyCreated, UserTokenPolicy, UserTokenPolicyUpdate, OAuthGrantRequest,
+    DeveloperKey, DeveloperKeyCreate, DeveloperKeyCreated, SitePublicKey, SitePublicKeyCreate, SitePublicKeyCreated, WorkspaceKey, WorkspaceKeys, WorkspaceKeyCreate, WorkspaceKeyCreated, WorkspaceKeyRename, UserTokenPolicy, UserTokenPolicyUpdate, OAuthGrantRequest,
     IdentifyRequest, IdentifyResult,
     DataSource, PlanLimits, Placement, PlacementUpdate, PlacementHealthOut, TrackingRequirementsOut,
     AnalyticsSummaryOut, AnalyticsDetailOut, PurchaseTrackingOut,
@@ -111,6 +111,7 @@ from db import (
     ALLOWED_SCOPES, create_developer_key, list_developer_keys, revoke_developer_key,
     set_oauth_workspace_grant, get_oauth_grant, revoke_oauth_grant,
     create_site_public_key, list_site_public_keys, revoke_site_public_key, TooManyPublicKeysError,
+    list_workspace_keys, create_workspace_key, rename_workspace_key, delete_workspace_key, TooManyKeysError, MAX_KEYS_PER_KIND,
     get_user_token_policy, set_require_user_token,
     link_session_to_user,
     recommendation_performance_summary, recommendation_trend,
@@ -1618,6 +1619,49 @@ async def set_my_user_token_policy(payload: UserTokenPolicyUpdate, supabase_user
     set_require_user_token(client_id, payload.required)
     user_tokens.clear()
     return _user_token_policy(client_id)
+
+
+@app.get("/clients/me/keys", tags=["selfServiceClient"], response_model=WorkspaceKeys, summary="List my API keys", responses=_errors(401, 404))
+async def list_my_keys(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """The public and secret keys that work, oldest first - the workspace's own key of each kind
+    first (id `workspace`). A public key comes with its value when it is kept; a secret key never."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    return {**list_workspace_keys(client_id), "max_per_kind": MAX_KEYS_PER_KIND}
+
+
+@app.post("/clients/me/keys", tags=["selfServiceClient"], response_model=WorkspaceKeyCreated, summary="Create an API key", responses=_errors(401, 404, 409, 422))
+async def create_my_key(payload: WorkspaceKeyCreate, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """A new public or secret key, named; the others keep working. `409` past 3 keys of that kind.
+    The response is the only time a secret key is shown in full."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    try:
+        entry, raw_key = create_workspace_key(client_id, payload.kind, payload.name.strip())
+    except TooManyKeysError as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    user_tokens.clear()  # a new secret key signs user_tokens from now on
+    return {**entry, "key": raw_key}
+
+
+@app.patch("/clients/me/keys/{kind}/{key_id}", tags=["selfServiceClient"], response_model=WorkspaceKey, summary="Rename an API key", responses=_errors(401, 404, 422))
+async def rename_my_key(kind: Literal["public", "secret"], key_id: str, payload: WorkspaceKeyRename, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """Only the name changes: the key itself keeps working as it is. `key_id` is `workspace` for the
+    key the workspace was created with."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    entry = rename_workspace_key(client_id, kind, key_id, payload.name.strip())
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"No {kind} key '{key_id}' for this workspace")
+    return entry
+
+
+@app.delete("/clients/me/keys/{kind}/{key_id}", tags=["selfServiceClient"], response_model=Message, summary="Delete an API key", responses=_errors(401, 404))
+async def delete_my_key(kind: Literal["public", "secret"], key_id: str, supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
+    """Immediate and permanent: whatever uses the key gets 401s from now on. Deleting a secret key
+    also ends the user_tokens it signed and the performance report links it signed."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    if not delete_workspace_key(client_id, kind, key_id):
+        raise HTTPException(status_code=404, detail=f"No {kind} key '{key_id}' for this workspace")
+    user_tokens.clear()
+    return {"message": f"{kind.capitalize()} key '{key_id}' deleted"}
 
 
 @app.get("/clients/me/public-keys", tags=["selfServiceClient"], response_model=List[SitePublicKey], summary="List my site public keys", responses=_errors(401, 404))

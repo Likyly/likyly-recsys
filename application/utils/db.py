@@ -323,6 +323,10 @@ class ClientModel(Base):
     public_key_hash = Column(String, nullable=True, unique=True)
     public_key_hint = Column(String, nullable=True)
     public_key_rotated_at = Column(DateTime(timezone=True), nullable=True)
+    # The names the owner gave these two keys in the console's list (migration 0022). Null: the
+    # console shows "Secret key" / "Public key".
+    secret_key_name = Column(String, nullable=True)
+    public_key_name = Column(String, nullable=True)
     # See PLAN_LIMITS above - "free" (self-service default), "pro" (granted on request from the
     # console's upgrade form) or "unlimited" (the demo client and pilots). No billing yet.
     plan = Column(String, nullable=False, default=PLAN_FREE, server_default=PLAN_FREE)
@@ -612,6 +616,27 @@ class PublicKeyModel(Base):
 
     __table_args__ = (
         Index("ix_public_keys_client", "client_id"),
+    )
+
+
+class SecretKeyModel(Base):
+    """More secret keys for one workspace, next to ClientModel's own (migration 0022): up to
+    MAX_KEYS_PER_KIND in all, each named, created and deleted on its own - one for production,
+    one for staging, without regenerating anything. Full "secret" scope. Only the hash is kept:
+    the raw key is shown once, at creation."""
+    __tablename__ = "secret_keys"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    client_id = Column(Integer, ForeignKey("clients.id"), nullable=False)
+    key_hash = Column(String, nullable=False, unique=True)
+    key_hint = Column(String, nullable=True)
+    name = Column(String, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_secret_keys_client", "client_id"),
     )
 
 
@@ -1140,6 +1165,8 @@ def secret_key_hashes_for_client(client_id: int) -> list[str]:
         if client is None or not client.is_active:
             return []
         hashes = [client.secret_key_hash] if client.secret_key_hash else []
+        hashes += [row[0] for row in session.query(SecretKeyModel.key_hash).filter(
+            SecretKeyModel.client_id == client_id, SecretKeyModel.revoked_at.is_(None)).order_by(SecretKeyModel.id).all()]
         hashes += [row[0] for row in session.query(PlatformLinkModel.key_hash).filter(
             PlatformLinkModel.client_id == client_id, PlatformLinkModel.key_hash.isnot(None)).all()]
         return hashes
@@ -1187,6 +1214,15 @@ def get_client_and_scope_by_api_key(raw_key: str) -> Optional[tuple[int, str]]:
         if site_key:
             _touch_public_key(session, site_key.id)
             return site_key.client_id, "public"
+        secret = (
+            session.query(SecretKeyModel)
+            .join(ClientModel, ClientModel.id == SecretKeyModel.client_id)
+            .filter(SecretKeyModel.key_hash == key_hash, SecretKeyModel.revoked_at.is_(None), ClientModel.is_active.is_(True))
+            .first()
+        )
+        if secret:
+            _touch_key_row(session, SecretKeyModel, secret.id)
+            return secret.client_id, "secret"
         # The secret key a platform's LIKYLY app got for its shop: valid while the shop is tied.
         link = (
             session.query(PlatformLinkModel)
@@ -1201,16 +1237,20 @@ def get_client_and_scope_by_api_key(raw_key: str) -> Optional[tuple[int, str]]:
 
 # A site key's last_used_at is written at most once a minute per key - it is looked up on
 # every storefront request (recommend, each event), the debounce keeps that a read.
-_public_key_last_used: dict[int, datetime] = {}
+_public_key_last_used: dict[tuple[str, int], datetime] = {}
 
 
 def _touch_public_key(session, key_id: int) -> None:
+    _touch_key_row(session, PublicKeyModel, key_id)
+
+
+def _touch_key_row(session, model, key_id: int) -> None:
     now = utcnow()
-    last = _public_key_last_used.get(key_id)
+    last = _public_key_last_used.get((model.__tablename__, key_id))
     if last is not None and (now - last).total_seconds() < _LAST_USED_DEBOUNCE_SECONDS:
         return
-    _public_key_last_used[key_id] = now
-    session.query(PublicKeyModel).filter_by(id=key_id).update({"last_used_at": now})
+    _public_key_last_used[(model.__tablename__, key_id)] = now
+    session.query(model).filter_by(id=key_id).update({"last_used_at": now})
     session.commit()
 
 
@@ -1448,7 +1488,7 @@ def claim_platform_connect(platform: str, external_id: str, state: str) -> Optio
     with SessionLocal() as session:
         session.query(PublicKeyModel).filter_by(client_id=client_id, name=name, revoked_at=None).update({"revoked_at": utcnow()})
         session.commit()
-    _, public_key = create_site_public_key(client_id, name)
+    _, public_key = create_site_public_key(client_id, name, enforce_limit=False)
     secret_key = generate_api_key("sk")
     link_platform_shop(client_id, platform, external_id)
     with SessionLocal() as session:
@@ -1649,6 +1689,8 @@ def delete_client(client_id: int) -> bool:
         session.query(IdMapModel).filter_by(client_id=client_id).delete()
         session.query(RecommendationModel).filter_by(client_id=client_id).delete()
         session.query(DeveloperKeyModel).filter_by(client_id=client_id).delete()
+        session.query(PublicKeyModel).filter_by(client_id=client_id).delete()
+        session.query(SecretKeyModel).filter_by(client_id=client_id).delete()
         session.query(OAuthWorkspaceGrantModel).filter_by(client_id=client_id).delete()
         session.query(PlacementModel).filter_by(client_id=client_id).delete()
         session.query(ClientIntegrationModel).filter_by(client_id=client_id).delete()
@@ -2804,13 +2846,136 @@ def list_developer_keys(client_id: int) -> list[dict]:
         return [_developer_key_row_to_dict(r) for r in rows]
 
 
-# Enough for every site, preview and app of a workspace; a ceiling so a loop can't mint
-# thousands. Revoked keys don't count.
-MAX_SITE_PUBLIC_KEYS = 25
+# Public keys and secret keys a workspace may hold, each kind on its own: the workspace's own key
+# (ClientModel's) counts as one. Enough for production, staging and a test; what each is for is
+# the owner's business. Deleted keys don't count. Keys a platform's app gets when its shop
+# connects (claim_platform_connect) are not held to it: the app needs one whatever the console holds.
+MAX_KEYS_PER_KIND = 3
+KEY_KINDS = ("public", "secret")
+# The id of the workspace's own key (ClientModel's columns) in the console's list.
+WORKSPACE_KEY_ID = "workspace"
 
 
 class TooManyPublicKeysError(Exception):
     pass
+
+
+class TooManyKeysError(Exception):
+    pass
+
+
+def _count_active_keys(session, client_id: int, kind: str) -> int:
+    client = session.get(ClientModel, client_id)
+    own = 1 if client is not None and (client.public_key_hash if kind == "public" else client.secret_key_hash) else 0
+    model = PublicKeyModel if kind == "public" else SecretKeyModel
+    return own + session.query(model).filter_by(client_id=client_id, revoked_at=None).count()
+
+
+def _too_many(kind: str) -> str:
+    return f"This workspace already has {MAX_KEYS_PER_KIND} {kind} keys (the maximum): delete one first."
+
+
+def _key_entry(kind: str, row) -> dict:
+    return {
+        "id": str(row.id), "kind": kind, "name": row.name, "key_hint": row.key_hint,
+        "value": row.key_value if kind == "public" else None,
+        "created_at": row.created_at, "last_used_at": row.last_used_at,
+    }
+
+
+def _workspace_key_entry(client: ClientModel, kind: str) -> Optional[dict]:
+    """The workspace's own key of this kind, as a list entry - None once deleted. Its value was
+    never kept (only its hash); its last use is not tracked on its own."""
+    if kind == "public":
+        if not client.public_key_hash:
+            return None
+        name, hint, created = client.public_key_name, client.public_key_hint, client.public_key_rotated_at
+    else:
+        if not client.secret_key_hash:
+            return None
+        name, hint, created = client.secret_key_name, client.secret_key_hint, client.secret_key_rotated_at
+    return {
+        "id": WORKSPACE_KEY_ID, "kind": kind, "name": name, "key_hint": hint, "value": None,
+        "created_at": created or client.created_at, "last_used_at": None,
+    }
+
+
+def list_workspace_keys(client_id: int) -> dict[str, list[dict]]:
+    """{"public": [...], "secret": [...]}: the keys that work, oldest first."""
+    with SessionLocal() as session:
+        client = session.get(ClientModel, client_id)
+        if client is None:
+            return {"public": [], "secret": []}
+        result: dict[str, list[dict]] = {}
+        for kind, model in (("public", PublicKeyModel), ("secret", SecretKeyModel)):
+            own = _workspace_key_entry(client, kind)
+            rows = session.query(model).filter_by(client_id=client_id, revoked_at=None).order_by(model.created_at, model.id).all()
+            result[kind] = ([own] if own else []) + [_key_entry(kind, r) for r in rows]
+        return result
+
+
+def create_workspace_key(client_id: int, kind: str, name: str) -> tuple[dict, str]:
+    """Returns (entry, raw_key). Raises TooManyKeysError past MAX_KEYS_PER_KIND."""
+    raw_key = generate_api_key("pk" if kind == "public" else "sk")
+    with SessionLocal() as session:
+        if _count_active_keys(session, client_id, kind) >= MAX_KEYS_PER_KIND:
+            raise TooManyKeysError(_too_many(kind))
+        if kind == "public":
+            row = PublicKeyModel(client_id=client_id, key_hash=hash_api_key(raw_key), key_hint=key_hint(raw_key), key_value=raw_key, name=name)
+        else:
+            row = SecretKeyModel(client_id=client_id, key_hash=hash_api_key(raw_key), key_hint=key_hint(raw_key), name=name)
+        session.add(row)
+        session.commit()
+        return _key_entry(kind, row), raw_key
+
+
+def rename_workspace_key(client_id: int, kind: str, key_id: str, name: str) -> Optional[dict]:
+    with SessionLocal() as session:
+        client = session.get(ClientModel, client_id)
+        if client is None:
+            return None
+        if key_id == WORKSPACE_KEY_ID:
+            if _workspace_key_entry(client, kind) is None:
+                return None
+            setattr(client, f"{kind}_key_name", name)
+            session.commit()
+            return _workspace_key_entry(client, kind)
+        model = PublicKeyModel if kind == "public" else SecretKeyModel
+        row = session.query(model).filter_by(client_id=client_id, id=_row_id(key_id), revoked_at=None).first() if _row_id(key_id) else None
+        if row is None:
+            return None
+        row.name = name
+        session.commit()
+        return _key_entry(kind, row)
+
+
+def delete_workspace_key(client_id: int, kind: str, key_id: str) -> bool:
+    """Immediate: whatever uses the key gets 401s from now on. A deleted key never comes back."""
+    with SessionLocal() as session:
+        client = session.get(ClientModel, client_id)
+        if client is None:
+            return False
+        if key_id == WORKSPACE_KEY_ID:
+            if _workspace_key_entry(client, kind) is None:
+                return False
+            if kind == "public":
+                # public_key_rotated_at: when a public key last stopped working (latest_public_key_disabled_at).
+                client.public_key_hash, client.public_key_hint, client.public_key_rotated_at = None, None, utcnow()
+            else:
+                client.secret_key_hash, client.secret_key_hint = None, None
+            session.commit()
+            return True
+        model = PublicKeyModel if kind == "public" else SecretKeyModel
+        row_id = _row_id(key_id)
+        if row_id is None:
+            return False
+        result = session.query(model).filter_by(client_id=client_id, id=row_id, revoked_at=None).update({"revoked_at": utcnow()})
+        session.commit()
+        return result > 0
+
+
+def _row_id(key_id: str) -> Optional[int]:
+    return int(key_id) if key_id.isdigit() else None
 
 
 def _public_key_row_to_dict(row: PublicKeyModel) -> dict:
@@ -2822,16 +2987,14 @@ def _public_key_row_to_dict(row: PublicKeyModel) -> dict:
     }
 
 
-def create_site_public_key(client_id: int, name: str) -> tuple[dict, str]:
+def create_site_public_key(client_id: int, name: str, enforce_limit: bool = True) -> tuple[dict, str]:
     """Returns (row_dict, raw_key). The workspace's other public keys keep working. The value is
-    kept (key_value): a public key is public, and the console hands it out in code."""
+    kept (key_value): a public key is public, and the console hands it out in code. Held to
+    MAX_KEYS_PER_KIND, except for a platform's app (enforce_limit=False)."""
     raw_key = generate_api_key("pk")
     with SessionLocal() as session:
-        active = session.query(PublicKeyModel).filter_by(client_id=client_id, revoked_at=None).count()
-        if active >= MAX_SITE_PUBLIC_KEYS:
-            raise TooManyPublicKeysError(
-                f"This workspace already has {active} site public keys (the maximum): revoke one that no site uses any more."
-            )
+        if enforce_limit and _count_active_keys(session, client_id, "public") >= MAX_KEYS_PER_KIND:
+            raise TooManyPublicKeysError(_too_many("public"))
         row = PublicKeyModel(client_id=client_id, key_hash=hash_api_key(raw_key), key_hint=key_hint(raw_key), key_value=raw_key, name=name)
         session.add(row)
         session.commit()

@@ -1139,6 +1139,35 @@ class SitePublicKeyCreated(SitePublicKey):
     public_key: str = Field(description="Shown once - store it now, it can't be retrieved again. Public: safe in browser code.")
 
 
+class WorkspaceKeyCreate(BaseModel):
+    kind: Literal["public", "secret"] = Field(description="`public`: in a site's pages (recommendations and events). `secret`: on a server only (catalog, users, training).")
+    name: str = Field(min_length=1, max_length=200, examples=["Production"], description="Whatever tells the keys apart: production, staging, a site...")
+
+
+class WorkspaceKeyRename(BaseModel):
+    name: str = Field(min_length=1, max_length=200, examples=["Staging"])
+
+
+class WorkspaceKey(BaseModel):
+    id: str = Field(description="`workspace` for the key the workspace was created with, else the key's number.")
+    kind: Literal["public", "secret"]
+    name: Optional[str] = Field(default=None, description="Null: the workspace's own key, never named - the console calls it Public key / Secret key.")
+    key_hint: Optional[str] = Field(default=None, description="Non-secret preview, e.g. `pk_Ab3x…9QpL`.")
+    value: Optional[str] = Field(default=None, description="The key itself, for a public key made since values are kept (public by design). Never for a secret key.")
+    created_at: datetime
+    last_used_at: Optional[datetime] = None
+
+
+class WorkspaceKeys(BaseModel):
+    public: List[WorkspaceKey]
+    secret: List[WorkspaceKey]
+    max_per_kind: int = Field(description="How many keys of each kind a workspace may hold.")
+
+
+class WorkspaceKeyCreated(WorkspaceKey):
+    key: str = Field(description="The new key. A secret key is shown only here: store it now.")
+
+
 class DeveloperKeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200, examples=["Claude Code - data sources"])
     scopes: List[str] = Field(
