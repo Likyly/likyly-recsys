@@ -30,8 +30,43 @@ def test_committed_openapi_json_is_up_to_date(spec):
 def test_the_existing_api_was_modified_not_paralleled(spec):
     assert not any(path.startswith("/v1") for path in spec["paths"])
     assert {"/getRec", "/getRec/popular/{count}", "/events/{event_type}", "/items", "/users"} <= spec["paths"].keys()
-    servers = [s["url"] for s in spec["servers"]]
-    assert "/recsys-api" in servers and "https://api.likyly.com" in servers
+    # One server: the relative "/recsys-api" FastAPI adds from root_path made the docs offer two.
+    assert [s["url"] for s in spec["servers"]] == ["https://api.likyly.com"]
+
+
+def test_each_operation_says_which_key_it_takes(spec):
+    """The docs' reader sees the key on the endpoint itself, not only in the introduction."""
+    for path, method, operation in operations(spec):
+        level = operation.get("x-required-key")
+        first_line = (operation.get("description") or "").split("\n", 1)[0]
+        if level == "secret":
+            assert first_line.startswith("**Key:** your secret key"), f"{method} {path}"
+        elif level == "public":
+            assert first_line.startswith("**Key:** your public key"), f"{method} {path}"
+        elif level and level.startswith("scope:"):
+            assert f"`{level[6:]}` scope" in first_line, f"{method} {path}"
+        elif operation.get("security") == [{"bearerAuth": []}]:
+            assert first_line.startswith("**Auth:**"), f"{method} {path}"
+    assert "account/keys" in spec["components"]["securitySchemes"]["APIKeyHeader"]["description"]
+
+
+def test_sdk_examples_and_limits_are_in_the_docs(spec):
+    by_id = {operation["operationId"]: operation for _, _, operation in operations(spec)}
+    for operation_id in ("recommend", "recommendations_get", "items_upsert", "items_get", "events_track"):
+        samples = by_id[operation_id]["x-codeSamples"]
+        assert [s["label"] for s in samples] == ["Node.js SDK", "Python SDK", "PHP SDK"], operation_id
+        assert all("LIKYLY_" in s["source"] for s in samples)
+    assert "LIKYLY_PUBLIC_KEY" in by_id["recommend"]["x-codeSamples"][0]["source"]
+    assert "LIKYLY_SECRET_KEY" in by_id["items_get"]["x-codeSamples"][0]["source"]
+    description = spec["info"]["description"]
+    for text in ("/placements/{slug}/recommend", "| all other paths | IP + key | 20 | 10 | 3,000 |", "| Products (all catalogs together) | 50 | 2,000 | 10,000 |", "https://www.likyly.com/account/keys"):
+        assert text in description, text
+
+
+def test_docs_page_configures_scalar(http):
+    page = http.get("/docs").text
+    assert "data-configuration=" in page and "persistAuth" in page and "shell/curl" in page
+    assert "<script>" not in page  # the CSP allows no inline script
 
 
 def test_every_operation_has_summary_description_tag_and_documented_errors(api, spec):

@@ -42,14 +42,15 @@ def test_an_events_only_account_counts_as_having_that_catalog(http):
     assert db.list_catalogs_for_client(tenant.client_id) == ["movies"]
 
 
-def test_several_catalogs_must_be_named_and_the_error_does_not_list_them(http):
+def test_several_catalogs_must_be_named_and_only_the_secret_key_is_told_which(http):
     tenant = make_tenant()
     for catalog in ("shop", "blog"):
         http.put("/items/a", params={"data_product_type": catalog}, headers=tenant.secret, json={"title": catalog})
     response = http.get("/items/a", headers=tenant.secret)
-    assert response.status_code == 422 and "several catalogs" in response.json()["detail"]
-    assert "shop" not in response.text and "blog" not in response.text  # a public key must not learn catalog names
-    assert http.post("/getRec", headers=tenant.public, json={}).status_code == 422
+    assert response.status_code == 422 and "several catalogs (blog, shop)" in response.json()["detail"]  # the owner's server: which ones
+    public = http.post("/getRec", headers=tenant.public, json={})
+    assert public.status_code == 422 and "several catalogs" in public.text
+    assert "shop" not in public.text and "blog" not in public.text  # a public key must not learn catalog names
     assert http.get("/items/a", params={"data_product_type": "blog"}, headers=tenant.secret).json()["title"] == "blog"
 
 

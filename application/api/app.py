@@ -1,5 +1,6 @@
 import hmac
 import os
+from html import escape as _html_escape
 import pathlib
 import re
 import unicodedata
@@ -420,9 +421,12 @@ def resolve_catalog(
             "Catalog namespace - keeps several catalogs of one account apart. **Optional**: when "
             f"omitted, the account's only catalog is used, or `{DEFAULT_CATALOG}` if it has none yet. "
             "An account with several catalogs must say which (`422` otherwise) - unless only one of "
-            "them still holds items: that one is used."
+            "them still holds items: that one is used. Your catalogs' names are in the console, "
+            "[Catalogs](https://www.likyly.com/account/catalogues); a name that is not one of them reads "
+            "as an empty catalog."
         ),
-        examples=["shop"],
+        # No example: Scalar pre-fills the field with it, and "Test Request" then read a catalog the
+        # account does not have - an empty list with a valid key.
     ),
     api_key: Optional[str] = Security(api_key_header),
 ) -> str:
@@ -439,9 +443,12 @@ def resolve_catalog(
         return DEFAULT_CATALOG
     catalogs = _catalogs_of(resolved[0])
     if len(catalogs) > 1:
+        # The names only to a secret or developer key: a public key lives in web pages, and must
+        # not tell anyone reading them what the account's catalogs are called.
+        names = f" ({', '.join(catalogs)})" if resolved[1] != "public" else ""
         raise HTTPException(
             status_code=422,
-            detail="data_product_type is required: this account has several catalogs - say which one you mean",
+            detail=f"data_product_type is required: this account has several catalogs{names} - say which one you mean",
         )
     return catalogs[0] if catalogs else DEFAULT_CATALOG
 
@@ -745,12 +752,53 @@ app_description = (
     "### Errors\n"
     "Every error body is `{\"detail\": ..., \"request_id\": ...}`; the same id is in the `X-Request-ID` "
     "response header. Send your own `X-Request-ID` to correlate with your logs.\n\n"
-    "### Rate limits (enforced at the gateway, per client IP)\n"
-    "`/getRec*`: 100 req/s (burst 100) · `/events*`: 100 req/s (burst 200) · catalog & users "
-    "(`/items*`, `/users*`, `/products*`): 20 req/s (burst 40) · admin & account: 5 req/s "
-    "(burst 10) · CSV import: 2 req/s (burst 5) · everything else: 20 req/s (burst 10). "
-    "Exceeding a limit returns `429`. Batch endpoints (`/events/batch`, "
-    "`/items/import`, `/users/import`) exist to keep server-side traffic well under these."
+    "### Your API keys\n"
+    "Sign in to the console and open **[API keys](https://www.likyly.com/account/keys)**: each workspace has "
+    "up to 3 secret and 3 public keys, each with a name you choose.\n\n"
+    "| Key | Where it goes | What it can do |\n"
+    "|---|---|---|\n"
+    "| Secret `sk_...` | your server only | everything: catalog, users, events, recommendations, placements, statistics |\n"
+    "| Public `pk_...` | anywhere, a web page or an app included | recommendations and events only |\n"
+    "| Developer `lk_...` | your coding assistant or the `npx @likyly/wizard` installer | only the scopes it was given |\n\n"
+    "A secret key is shown in full **once**, when you create it: copy it then (only its first and last "
+    "characters stay visible in the console). A public key can be copied from the console at any time. "
+    "Each endpoint below says which key it takes; a public key on a secret-only endpoint gets `403`.\n\n"
+    "**Try it on this page:** open an endpoint, click **Test Request**, and paste a key in the `X-API-Key` "
+    "field. This page keeps the key in your browser (local storage of api.likyly.com) so you paste it once; "
+    "to test with a secret key, create one named e.g. `docs-test` and delete it from the console afterwards.\n\n"
+    "### Rate limits\n"
+    "Enforced at the gateway, the same on every plan. Past a limit the call gets `429`: wait a moment and retry.\n\n"
+    "| Calls | Per | Req/s | Burst | Per IP / min |\n"
+    "|---|---|---|---|---|\n"
+    "| `/getRec*` | visitor IP | 100 | 100 | - |\n"
+    "| `/events/*` | visitor IP | 100 | 200 | - |\n"
+    "| `/items*`, `/users*`, `/products*` | IP + key | 20 | 40 | 3,000 |\n"
+    "| `/clients/*`, `/admin/*` | IP + key | 5 | 10 | 1,200 |\n"
+    "| `/clients/me/import/*` | IP + key | 2 | 5 | 120 |\n"
+    "| all other paths | IP + key | 20 | 10 | 3,000 |\n\n"
+    "`/events/*` includes `/events/batch` and `/events/identify`. All other paths include "
+    "`/placements/{slug}/recommend`, `/placements*`, `/data-sources*` and `/analytics*`. `/clients/*` and "
+    "`/admin/*` are the console's own calls; `/clients/me/import/*` takes CSV files.\n\n"
+    "Counted per visitor IP: a browser calling with the public key has its own budget, so a busy site does not "
+    "share one. Counted per IP and key: each key has its own budget, and the ceiling caps one IP whatever keys "
+    "it sends. From a server, send events with `POST /events/batch` (up to 1,000 per call) and the catalog with "
+    "`POST /items/import` rather than one call per row.\n\n"
+    "### What your plan changes\n"
+    "The API, its endpoints and its rate limits are the same on every plan. The plan sets how much you can store "
+    "and train:\n\n"
+    "| Plan | Basic | Pro | Pro Max |\n"
+    "|---|---|---|---|\n"
+    "| Products (all catalogs together) | 50 | 2,000 | 10,000 |\n"
+    "| Catalogs | 1 | 5 | 10 |\n"
+    "| Data sources (one per catalog) | 1 | 5 | 10 |\n"
+    "| Trainings a day, on request | 1 | 5 | 10 |\n"
+    "| Automatic trainings a day | 1 | 5 | 10 |\n"
+    "| Statistics history | 30 days | 90 days | 12 months |\n"
+    "| Placement on a product page, anonymous visitor | similar products | the product and the visit so far | the product and the visit so far |\n"
+    "| Workspaces (sites) | 1 | 1 | 1 |\n\n"
+    "Accounts opened before 2026-12-20 keep a limit of 50,000 products. A call that would go past a limit gets "
+    "`403` with a `detail` naming the plan and where to ask for more. Your plan and what you use of it: "
+    "[the console](https://www.likyly.com/account)."
 )
 
 app = FastAPI(title="LIKYLY Recommendations API",
@@ -758,6 +806,9 @@ app = FastAPI(title="LIKYLY Recommendations API",
               version="0.2.0",
               openapi_tags=tags_metadata,
               root_path="/recsys-api",
+              # Without this, FastAPI lists root_path ("/recsys-api", the API's old address under
+              # www.likyly.com) as a first, relative server: the docs offered two servers for one API.
+              root_path_in_servers=False,
               servers=[{"url": "https://api.likyly.com", "description": "Production"}],
               # Operation ids = handler names (items_upsert, recommendations_get, ...) instead of
               # FastAPI's default "name_path_method" noise - stable ids are what SDK generators key on.
@@ -830,12 +881,29 @@ _SCALAR_HTML = """<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
   </head>
   <body>
-    <script id="api-reference" data-url="/openapi.json"></script>
+    <script id="api-reference" data-url="/openapi.json" data-configuration='__SCALAR_CONFIGURATION__'></script>
     <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.1/dist/browser/standalone.js"
             integrity="sha384-/+P8jAh6vXrxoFm7hw4aezGHEyd1vRk5Q6zlQPwIkx+pM359uX7HyU9Js/ZnaqQb"
             crossorigin="anonymous"></script>
   </body>
 </html>"""
+# What the page shows besides the spec: the LIKYLY SDK examples first (each operation's
+# x-codeSamples, below) and a short list of raw HTTP clients instead of Scalar's ~40 (wget,
+# HTTPie, OCaml...), curl first since it runs as is; the key pasted in X-API-Key kept in this browser so it is pasted once;
+# no telemetry (connect-src 'self' would block it anyway). In an attribute, not an inline
+# script: the CSP below allows no inline script.
+_SCALAR_CONFIGURATION = {
+    "httpClients": ["shell/curl", "node/fetch", "js/fetch", "python/requests", "php/guzzle"],
+    "featuredClients": ["shell/curl", "node/fetch", "python/requests", "php/guzzle"],
+    "defaultHttpClient": {"targetKey": "shell", "clientKey": "curl"},
+    "authentication": {"preferredSecurityScheme": "APIKeyHeader"},
+    "persistAuth": True,
+    "telemetry": False,
+    "showDeveloperTools": "never",
+    # "Ask AI" sends the page and the question to Scalar's servers, which the CSP blocks: no dead button.
+    "agent": {"disabled": True},
+}
+_SCALAR_HTML = _SCALAR_HTML.replace("__SCALAR_CONFIGURATION__", _html_escape(json.dumps(_SCALAR_CONFIGURATION), quote=True))
 # Scalar is pinned with its hash (integrity above): the CDN can't hand this page another
 # script. To update: the new version's dist/browser/standalone.js, its sha384, and the path
 # in script-src below.
@@ -3665,6 +3733,83 @@ def _required_key_by_operation() -> dict[tuple[str, str], str]:
 
 _base_openapi = app.openapi
 
+# The key line each operation's description starts with, so whoever reads one endpoint in the
+# docs knows which key to paste - read off x-required-key, i.e. off the code.
+_KEY_NOTES = {
+    "secret": "**Key:** your secret key (`sk_...`), from your server only.",
+    "public": "**Key:** your public key (`pk_...`), safe in a web page, or your secret key.",
+    "any": "**Key:** any of your keys: secret, public or developer.",
+}
+_BEARER_NOTE = ("**Auth:** the session of a user signed in on likyly.com (`Authorization: Bearer ...`), "
+                "not an API key: these are the console's own calls.")
+
+
+def _key_note(level: str) -> str:
+    if level.startswith("scope:"):
+        return f"**Key:** your secret key (`sk_...`), or a developer key (`lk_...`) with the `{level[6:]}` scope."
+    return _KEY_NOTES[level]
+
+
+_SDK_SETUP = {
+    "node": 'import { Likyly } from "@likyly/sdk"; // npm install @likyly/sdk\n\nconst likyly = new Likyly({ apiKey: process.env.LIKYLY_%s_KEY });\n\n',
+    "python": 'import os\nfrom likyly import Likyly  # pip install likyly\n\nlikyly = Likyly(api_key=os.environ["LIKYLY_%s_KEY"])\n\n',
+    "php": "<?php\n// composer require likyly/sdk\nrequire __DIR__ . '/vendor/autoload.php';\n\n$likyly = new \\Likyly\\LikylyClient(apiKey: getenv('LIKYLY_%s_KEY'));\n\n",
+}
+# Complete programs with the official SDKs (github.com/Likyly/sdks) for the calls a first
+# integration makes; Scalar shows them as the first tabs, before the raw HTTP clients.
+# (operation id, key the example uses, {language: body}).
+_SDK_SAMPLES = {
+    "recommend": ("PUBLIC", {
+        "node": 'const recs = await likyly.placements.recommend({\n  placement: "pdp-related",\n  context: { itemId: "SKU-123", sessionId: "sess_abc" },\n  limit: 4,\n});\nfor (const item of recs.items) console.log(item.itemId, item.title);',
+        "python": 'recs = likyly.placements.recommend("pdp-related", context={"item_id": "SKU-123", "session_id": "sess_abc"}, limit=4)\nfor item in recs.items:\n    print(item.item_id, item.title)',
+        "php": "$recs = $likyly->placements()->recommend('pdp-related', context: ['itemId' => 'SKU-123', 'sessionId' => 'sess_abc'], limit: 4);\nforeach ($recs->items as $item) {\n    echo $item->itemId, ' ', $item->title, \"\\n\";\n}",
+    }),
+    "recommendations_get": ("PUBLIC", {
+        "node": 'const recs = await likyly.recommendations.get({ userId: "user_123", placement: "homepage", limit: 3 });\nconsole.log(recs.strategy, recs.recommendationId);\nfor (const item of recs.items) console.log(item.itemId, item.title);',
+        "python": 'recs = likyly.recommendations.get(user_id="user_123", placement="homepage", limit=3)\nprint(recs.strategy, recs.recommendation_id)\nfor item in recs.items:\n    print(item.item_id, item.title)',
+        "php": "$recs = $likyly->recommendations()->get(userId: 'user_123', placement: 'homepage', limit: 3);\necho $recs->strategy, ' ', $recs->recommendationId, \"\\n\";\nforeach ($recs->items as $item) {\n    echo $item->itemId, ' ', $item->title, \"\\n\";\n}",
+    }),
+    "items_upsert": ("SECRET", {
+        "node": 'const item = await likyly.items.upsert("SKU-1", {\n  title: "Nike Air Max",\n  description: "Running shoe with air cushioning",\n  properties: { category: "shoes", brand: "Nike", price: 129.9 },\n});\nconsole.log(item.itemId);',
+        "python": 'item = likyly.items.upsert(\n    "SKU-1",\n    title="Nike Air Max",\n    description="Running shoe with air cushioning",\n    properties={"category": "shoes", "brand": "Nike", "price": 129.9},\n)\nprint(item.item_id)',
+        "php": "$item = $likyly->items()->upsert(\n    'SKU-1',\n    'Nike Air Max',\n    'Running shoe with air cushioning',\n    ['category' => 'shoes', 'brand' => 'Nike', 'price' => 129.9],\n);\necho $item->itemId, \"\\n\";",
+    }),
+    "items_get": ("SECRET", {
+        "node": 'const item = await likyly.items.get("SKU-1");\nconsole.log(item.title, item.properties);',
+        "python": 'item = likyly.items.get("SKU-1")\nprint(item.title, item.properties)',
+        "php": "$item = $likyly->items()->get('SKU-1');\necho $item->title, \"\\n\";",
+    }),
+    "items_import": ("SECRET", {
+        "node": 'const result = await likyly.items.upsertMany([\n  { itemId: "SKU-1", title: "Nike Air Max", properties: { category: "shoes", price: 129.9 } },\n  { itemId: "SKU-2", title: "Adidas Ultraboost", properties: { category: "shoes", price: 149 } },\n]);\nconsole.log(result);',
+        "python": 'result = likyly.items.upsert_many([\n    {"item_id": "SKU-1", "title": "Nike Air Max", "properties": {"category": "shoes", "price": 129.9}},\n    {"item_id": "SKU-2", "title": "Adidas Ultraboost", "properties": {"category": "shoes", "price": 149}},\n])\nprint(result)',
+        "php": "$result = $likyly->items()->upsertMany([\n    ['itemId' => 'SKU-1', 'title' => 'Nike Air Max', 'properties' => ['category' => 'shoes', 'price' => 129.9]],\n    ['itemId' => 'SKU-2', 'title' => 'Adidas Ultraboost', 'properties' => ['category' => 'shoes', 'price' => 149]],\n]);\nvar_dump($result);",
+    }),
+    "events_track": ("PUBLIC", {
+        "node": 'await likyly.events.track("view", { sessionId: "sess_abc", itemId: "SKU-1" });\n\n// After a recommendation: send its id back to measure it.\nawait likyly.events.click({ sessionId: "sess_abc", itemId: "SKU-2", recommendationId: "rec_...", placement: "pdp-related" });',
+        "python": 'likyly.events.track("view", session_id="sess_abc", item_id="SKU-1")\n\n# After a recommendation: send its id back to measure it.\nlikyly.events.click(session_id="sess_abc", item_id="SKU-2", recommendation_id="rec_...", placement="pdp-related")',
+        "php": "$likyly->events()->track('view', itemId: 'SKU-1', sessionId: 'sess_abc');\n\n// After a recommendation: send its id back to measure it.\n$likyly->events()->click(itemId: 'SKU-2', sessionId: 'sess_abc', recommendationId: 'rec_...', placement: 'pdp-related');",
+    }),
+    "events_batch": ("SECRET", {
+        "node": 'const result = await likyly.events.trackMany([\n  { type: "view", userId: "user_123", itemId: "SKU-1" },\n  { type: "purchase", eventId: "order_9281_SKU-1", userId: "user_123", itemId: "SKU-1", quantity: 1 },\n]);\nconsole.log(result);',
+        "python": 'result = likyly.events.track_many([\n    {"type": "view", "user_id": "user_123", "item_id": "SKU-1"},\n    {"type": "purchase", "event_id": "order_9281_SKU-1", "user_id": "user_123", "item_id": "SKU-1", "quantity": 1},\n])\nprint(result)',
+        "php": "$result = $likyly->events()->trackMany([\n    ['type' => 'view', 'userId' => 'user_123', 'itemId' => 'SKU-1'],\n    ['type' => 'purchase', 'eventId' => 'order_9281_SKU-1', 'userId' => 'user_123', 'itemId' => 'SKU-1', 'quantity' => 1],\n]);\nvar_dump($result);",
+    }),
+    "users_upsert": ("SECRET", {
+        "node": 'const user = await likyly.users.upsert("user_123", { properties: { country: "FR", segment: "premium" } });\nconsole.log(user.userId);',
+        "python": 'user = likyly.users.upsert("user_123", properties={"country": "FR", "segment": "premium"})\nprint(user.user_id)',
+        "php": "$user = $likyly->users()->upsert('user_123', properties: ['country' => 'FR', 'segment' => 'premium']);\necho $user->userId, \"\\n\";",
+    }),
+}
+_SDK_LANGS = (("node", "node", "Node.js SDK"), ("python", "python", "Python SDK"), ("php", "php", "PHP SDK"))
+
+
+def _sdk_code_samples(operation_id: str) -> Optional[list[dict]]:
+    sample = _SDK_SAMPLES.get(operation_id)
+    if sample is None:
+        return None
+    key, bodies = sample
+    return [{"lang": lang, "label": label, "source": _SDK_SETUP[name] % key + bodies[name]} for name, lang, label in _SDK_LANGS]
+
 
 def custom_openapi():
     """FastAPI's schema plus what it can't infer: the Supabase bearer scheme on the
@@ -3679,14 +3824,29 @@ def custom_openapi():
         "type": "http", "scheme": "bearer", "bearerFormat": "JWT",
         "description": "Supabase session JWT of the logged-in website user (account and admin routes only - not an API key).",
     }
+    # app.py's and scoped_auth.py's APIKeyHeader share the scheme name: say it once, for both.
+    schema["components"]["securitySchemes"]["APIKeyHeader"]["description"] = (
+        "Your API key, from the console's [API keys](https://www.likyly.com/account/keys) page: the **secret key** "
+        "(`sk_...`, full access, server-side only, shown in full once when created), the **public key** (`pk_...`, "
+        "recommendations and events only, safe in a web page) or a **developer key** (`lk_...`, only its scopes). "
+        "Each endpoint says which one it takes."
+    )
     required = _required_key_by_operation()
     for path, operations in schema["paths"].items():
         for method, operation in operations.items():
+            note = None
             if path.startswith("/clients/me") or path.startswith("/admin"):
                 operation["security"] = [{"bearerAuth": []}]
+                note = _BEARER_NOTE
             level = required.get((path, method))
             if level:
                 operation["x-required-key"] = level
+                note = _key_note(level)
+            if note:
+                operation["description"] = f"{note}\n\n{operation.get('description') or ''}".rstrip()
+            samples = _sdk_code_samples(operation.get("operationId", ""))
+            if samples:
+                operation["x-codeSamples"] = samples
     return schema
 
 
