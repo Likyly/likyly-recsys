@@ -1769,7 +1769,10 @@ def _fetch_products(
     search: Optional[str],
     sort: str,
 ) -> pd.DataFrame:
-    query = select(ProductModel).where(
+    # Only the columns returned, never select(ProductModel): the embedding alone is ~4.5 KB a row,
+    # and the database's outgoing traffic is metered (Supabase quota exceeded in December 2026).
+    columns = ["work_id", "title", "description", "genre_1", "author", "year", "url", "price"]
+    query = select(*(getattr(ProductModel, c) for c in columns)).where(
         ProductModel.client_id == client_id,
         ProductModel.product_type == product_type,
     )
@@ -1787,7 +1790,6 @@ def _fetch_products(
     with engine.connect() as conn:
         df = pd.read_sql(query, conn)
 
-    columns = ["work_id", "title", "description", "genre_1", "author", "year", "url", "price"]
     return df[columns] if not df.empty else pd.DataFrame(columns=columns)
 
 
@@ -1878,7 +1880,8 @@ def fetch_interactions(
     """Per-user rows only: anonymous (session-only) events have no user_id and are left out
     here - every caller (the users/purchases/page-views exports, the "already bought"
     exclusion) is per user. Session history is read by get_recent_viewed_work_ids_for_session."""
-    query = select(InteractionModel).where(
+    columns = ["user_id", "work_id", "quantity", "occurred_at"]
+    query = select(*(getattr(InteractionModel, c) for c in columns)).where(
         InteractionModel.client_id == client_id,
         InteractionModel.product_type == product_type,
         InteractionModel.event_type == event_type,
@@ -1896,7 +1899,6 @@ def fetch_interactions(
     with engine.connect() as conn:
         df = pd.read_sql(query, conn)
 
-    columns = ["user_id", "work_id", "quantity", "occurred_at"]
     return df[columns] if not df.empty else pd.DataFrame(columns=columns)
 
 
@@ -1905,14 +1907,14 @@ def fetch_all_interactions(product_type: str, client_id: int = DEMO_CLIENT_ID) -
     unlike fetch_interactions, which filters to one type the caller already knows, this
     includes `event_type` in the output since callers (training/popularity - see
     modelData.py) need to weight each row by its own type."""
-    query = select(InteractionModel).where(
+    columns = ["user_id", "work_id", "event_type", "quantity", "occurred_at"]
+    query = select(*(getattr(InteractionModel, c) for c in columns)).where(
         InteractionModel.client_id == client_id,
         InteractionModel.product_type == product_type,
     )
     with engine.connect() as conn:
         df = pd.read_sql(query, conn)
 
-    columns = ["user_id", "work_id", "event_type", "quantity", "occurred_at"]
     return df[columns] if not df.empty else pd.DataFrame(columns=columns)
 
 
