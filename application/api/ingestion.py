@@ -26,9 +26,11 @@ from db import (  # noqa: E402
     delete_product_profile, delete_user_data, fetch_products, fetch_user_rows,
     get_client_event_type_weights, get_client_limits, get_client_plan, get_plan_limits, get_platform_link, insert_interactions,
     list_catalog_names, catalogs_named_by_setup, plan_limit_message, product_exists, resolve_external_ids, resolve_internal_ids, upsert_client_event_type,
-    upsert_product_profile, upsert_user, update_product_embedding, fetch_item_properties,
+    upsert_product_profile, upsert_user, update_product_embedding, fetch_item_properties, write_waiting_events,
 )
 from ids import numeric_alias  # noqa: E402
+import event_queue  # noqa: E402
+import hot_cache  # noqa: E402
 import rec_cache  # noqa: E402
 import session_history  # noqa: E402
 import shared_store  # noqa: E402
@@ -428,6 +430,23 @@ browser_purchases_by_workspace = _HourlyCounter()
 _OFFICIAL_EVENT_TYPES = {event_type for event_type, _, _ in DEFAULT_EVENT_TYPES}
 
 
+def _check_browser_catalog(client_id: int, product_type: str) -> None:
+    """The catalogs the workspace's owner made: holding items or events, created in the console,
+    or named by a data source (before its first sync). Only a name nobody chose is refused - and
+    the very first catalog of a brand-new workspace may come from the browser. A catalog found
+    once is not looked for again for a minute: this is asked for every event."""
+    kept = ("catalog-open", client_id, product_type)
+    if hot_cache.peek(kept):
+        return
+    catalogs = set(list_catalogs_for_client(client_id)) | set(list_catalog_names(client_id))
+    if catalogs and product_type not in catalogs:
+        catalogs |= catalogs_named_by_setup(client_id)
+    if product_type in catalogs:
+        hot_cache.get_or_load(kept, lambda: True)
+    elif catalogs:
+        raise BrowserEventError(f"Unknown catalog '{product_type}': the public key only writes into this workspace's existing catalogs")
+
+
 def _check_browser_events(client_id: int, product_type: str, event_types: set[str], purchases: int, count: int, visitor: Optional[str]) -> None:
     if count > BROWSER_BATCH_LIMIT:
         raise BrowserEventError(f"At most {BROWSER_BATCH_LIMIT} events per request with the public key - send bigger batches from your server, with the secret key")
@@ -437,14 +456,7 @@ def _check_browser_events(client_id: int, product_type: str, event_types: set[st
             f"Unknown event type {', '.join(repr(t) for t in unknown)}: the public key only sends the event types this "
             "workspace already has - add it in the console (Events) or send it once with the secret key"
         )
-    # The catalogs the workspace's owner made: holding items or events, created in the console,
-    # or named by a data source (before its first sync). Only a name nobody chose is
-    # refused - and the very first catalog of a brand-new workspace may come from the browser.
-    catalogs = set(list_catalogs_for_client(client_id)) | set(list_catalog_names(client_id))
-    if catalogs and product_type not in catalogs:
-        catalogs |= catalogs_named_by_setup(client_id)
-    if catalogs and product_type not in catalogs:
-        raise BrowserEventError(f"Unknown catalog '{product_type}': the public key only writes into this workspace's existing catalogs")
+    _check_browser_catalog(client_id, product_type)
     if purchases:
         if visitor and not browser_purchases_by_visitor.add((client_id, visitor), purchases, BROWSER_PURCHASES_PER_VISITOR_HOUR):
             raise BrowserRateLimitError("Too many purchases sent from this browser in the last hour - send purchases from your server, with the secret key")
@@ -459,9 +471,12 @@ def _check_browser_events(client_id: int, product_type: str, event_types: set[st
 class EventOutcome:
     accepted: int
     duplicates: int
-    # True if at least one event of a weighted (signal-carrying) type was accepted - the
-    # caller uses it to decide whether an auto-retrain check is worth doing.
+    # True if at least one event of a weighted (signal-carrying) type, from an identified user
+    # (the model learns from no other), was accepted - the caller uses it to decide whether an
+    # auto-retrain check is worth doing.
     carries_signal: bool
+    # Written within a few seconds, not yet (event_queue.py).
+    queued: bool = False
 
 
 def ensure_event_types(client_id: int, event_types: set[str]) -> dict[str, float]:
@@ -486,12 +501,13 @@ def _attribute_to_last_click(client_id: int, product_type: str, rows: list[dict[
     properties.attribution = "click"."""
     wanted = [
         {"index": n, "work_id": row["work_id"], "user_id": row["user_id"], "session_id": row["session_id"],
-         "occurred_at": row["occurred_at"] or utcnow()}
+         "occurred_at": row["occurred_at"]}
         for n, row in enumerate(rows)
         if row["event_type"] in _ATTRIBUTED_TYPES and not row["recommendation_id"]
     ]
     if not wanted:
         return
+    write_waiting_events()  # the click may be a second old
     for n, (recommendation_id, placement) in last_clicks_for(client_id, product_type, wanted).items():
         row = rows[n]
         row["recommendation_id"] = recommendation_id
@@ -507,26 +523,27 @@ _LIVE_VIEW_SECONDS = session_history.TTL_SECONDS
 def _after_events(client_id: int, product_type: str, events: list[tuple[str, Event]], rows: list[dict[str, Any]]) -> None:
     """What the visitors just did reaches what Redis keeps for them (shared_store.py): their
     personal recommendations are computed again, and the products they viewed join their
-    session's recently viewed list. Nothing without Redis."""
+    recently viewed list. Nothing without Redis."""
     if not shared_store.enabled():
         return
     visitors = {f"u:{event.user_id}" for _, event in events if event.user_id}
     visitors |= {f"s:{event.session_id}" for _, event in events if event.session_id}
     rec_cache.bump_visitors(client_id, visitors)
     now = time.time()
-    views = [
-        (row["session_id"], row["work_id"])
-        for row in sorted(rows, key=lambda r: r["occurred_at"].timestamp() if r.get("occurred_at") else now)
-        if row["event_type"] == VIEW and row.get("session_id")
-        and (row.get("occurred_at") is None or now - row["occurred_at"].timestamp() < _LIVE_VIEW_SECONDS)
+    live = [
+        row for row in sorted(rows, key=lambda r: r["occurred_at"].timestamp())
+        if row["event_type"] == VIEW and now - row["occurred_at"].timestamp() < _LIVE_VIEW_SECONDS
     ]
+    views = [(session_history.session(row["session_id"]), row["work_id"]) for row in live if row["session_id"]]
+    views += [(session_history.user(row["user_id"]), row["work_id"]) for row in live if row["user_id"] is not None]
     session_history.add_views(client_id, product_type, views)
 
 
 def record_events(client_id: int, product_type: str, events: list[tuple[str, Event]], via: str = SERVER, visitor: Optional[str] = None) -> EventOutcome:
     """The one path every event takes - purchase/view routes, the generic route, the batch
     route, the CSV import. Resolves public ids to internal ones (creating the mapping for an
-    id seen for the first time), then writes all rows in one statement; a row whose event_id
+    id seen for the first time), then writes all rows in one statement, or leaves views,
+    impressions and clicks to event_queue.py, which writes them in groups; a row whose event_id
     was already recorded is skipped, which is what makes a retried purchase harmless."""
     if not events:
         return EventOutcome(0, 0, False)
@@ -549,20 +566,25 @@ def record_events(client_id: int, product_type: str, events: list[tuple[str, Eve
     # Event's own validator guarantees item_id (and user_id or session_id) - restated here for
     # the type checker and as a guard for a caller that builds an Event with model_construct.
     assert all(event.item_id is not None for _, event in events), "events must carry an item_id"
+    now = utcnow()
     rows = [
         {
             "client_id": client_id, "product_type": product_type, "event_type": event_type,
             "work_id": items[event.item_id],  # type: ignore[index]
             "user_id": users[event.user_id] if event.user_id else None,
             "session_id": event.session_id, "quantity": event.quantity,
-            "occurred_at": event.occurred_at, "event_id": event.event_id,
+            "occurred_at": event.occurred_at or now, "event_id": event.event_id,
             "recommendation_id": event.recommendation_id, "placement": event.placement,
             "properties": event.properties or None, "via": via,
         }
         for event_type, event in events
     ]
-    _attribute_to_last_click(client_id, product_type, rows)
-    accepted = insert_interactions(rows)
+    queued = event_queue.push(rows)
+    if queued:
+        accepted = len(rows) - event_queue.count_replays(rows)
+    else:
+        _attribute_to_last_click(client_id, product_type, rows)
+        accepted = insert_interactions(rows)
     _after_events(client_id, product_type, events, rows)
-    carries_signal = accepted > 0 and any(weights.get(event_type, 0) > 0 for event_type, _ in events)
-    return EventOutcome(accepted, len(events) - accepted, carries_signal)
+    carries_signal = accepted > 0 and any(weights.get(event_type, 0) > 0 and event.user_id for event_type, event in events)
+    return EventOutcome(accepted, len(events) - accepted, carries_signal, queued)

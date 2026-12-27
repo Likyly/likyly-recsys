@@ -10,6 +10,7 @@ Content profile (title/description/genre_1) is optional: only needed for content
 hybrid or session recommendations. Collaborative filtering only needs `interactions`.
 """
 import atexit
+import contextlib
 import copy
 import hashlib
 import logging
@@ -24,6 +25,8 @@ from typing import Any, Optional
 import pandas as pd
 from dotenv import load_dotenv
 
+import catalog_copy
+import event_queue
 import hot_cache
 import session_history
 import shared_store
@@ -49,7 +52,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import aliased, declarative_base, sessionmaker
+from sqlalchemy.orm import aliased, declarative_base, defer, sessionmaker
 
 logger = logging.getLogger(__name__)
 
@@ -1745,6 +1748,7 @@ def delete_client(client_id: int) -> bool:
     schema-level constraint. Trained model artifact files on disk (model_versions.
     file_path) are not deleted - orphaned but harmless. Returns False if the client
     doesn't exist."""
+    write_waiting_events()
     with SessionLocal() as session:
         client = session.get(ClientModel, client_id)
         if client is None:
@@ -1782,6 +1786,7 @@ def delete_client(client_id: int) -> bool:
         session.commit()
         api_keys_changed()
     hot_cache.drop_client(client_id)
+    catalog_copy.forget_client(client_id)
     return True
 
 
@@ -1856,21 +1861,55 @@ class _CatalogIndex:
         self.properties = properties
 
 
+@contextlib.contextmanager
+def _snapshot():
+    """A connection whose reads all see the same moment."""
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        yield conn
+
+
+def _catalog(client_id: int, product_type: str) -> catalog_copy.CatalogCopy:
+    """The whole catalog, without its vectors. A written product costs that product, not the
+    catalog (catalog_copy.py). Shared: only read it."""
+    return catalog_cached(
+        client_id, product_type, ("copy",), lambda: catalog_copy.refresh(_snapshot, client_id, product_type), copied=False,
+    )
+
+
 def _catalog_index(client_id: int, product_type: str) -> _CatalogIndex:
     def load() -> _CatalogIndex:
-        with SessionLocal() as session:
-            rows = session.query(ProductModel.work_id, ProductModel.properties, IdMapModel.external_id).outerjoin(
-                IdMapModel,
-                (IdMapModel.client_id == ProductModel.client_id) & (IdMapModel.product_type == ProductModel.product_type)
-                & (IdMapModel.kind == KIND_ITEM) & (IdMapModel.internal_id == ProductModel.work_id),
-            ).filter(ProductModel.client_id == client_id, ProductModel.product_type == product_type).all()
-        return _CatalogIndex({r[0]: r[2] for r in rows if r[2] is not None}, {r[0]: r[1] for r in rows})
+        rows = _catalog(client_id, product_type).rows
+        return _CatalogIndex(
+            {w: r[catalog_copy.EXTERNAL_ID] for w, r in rows.items() if r[catalog_copy.EXTERNAL_ID] is not None},
+            {w: r[catalog_copy.PROPERTIES] for w, r in rows.items()},
+        )
     return catalog_cached(client_id, product_type, ("index",), load, copied=False)
 
 
 def _known_catalog_index(client_id: int, product_type: str) -> Optional[_CatalogIndex]:
     """The index if it is already in memory: an event must not load a whole catalog for one id."""
     return hot_cache.peek(("products", client_id, product_type, "index"), version=catalog_version(client_id, product_type))
+
+
+# Ids already looked up, per catalog: an id never changes meaning while its catalog isn't written.
+MAX_SEEN_IDS = 20_000
+
+
+def _seen_ids(client_id: int, product_type: str, kind: str) -> dict[str, int]:
+    seen = catalog_cached(client_id, product_type, ("ids", kind), dict, copied=False)
+    if len(seen) > MAX_SEEN_IDS:
+        seen.clear()
+    return seen
+
+
+_PRODUCT_COLUMNS = ["work_id", *catalog_copy.FIELDS]
+
+
+def _all_products(client_id: int, product_type: str) -> pd.DataFrame:
+    """_fetch_products' whole catalog, in the same (default) order, from the copy."""
+    rows = sorted(_catalog(client_id, product_type).rows.items(), key=lambda kv: (-kv[1][catalog_copy.STAMP], kv[0]))
+    first, last = catalog_copy.EXTERNAL_ID + 1, catalog_copy.PROPERTIES
+    return pd.DataFrame.from_records([(w, *r[first:last]) for w, r in rows], columns=_PRODUCT_COLUMNS, coerce_float=True)
 
 
 def fetch_products(
@@ -1885,7 +1924,7 @@ def fetch_products(
     if work_id is None and count is None and not offset and not search and sort == DEFAULT_ITEM_SORT:
         # The whole catalog, read several times by every recommendation call: see hot_cache.py.
         return catalog_cached(
-            client_id, product_type, (), lambda: _fetch_products(product_type, None, None, client_id, None, None, sort),
+            client_id, product_type, (), lambda: _all_products(client_id, product_type),
         )
     return _fetch_products(product_type, work_id, count, client_id, offset, search, sort)
 
@@ -1901,7 +1940,7 @@ def _fetch_products(
 ) -> pd.DataFrame:
     # Only the columns returned, never select(ProductModel): the embedding alone is ~4.5 KB a row,
     # and the database's outgoing traffic is metered (Supabase quota exceeded in December 2026).
-    columns = ["work_id", "title", "description", "genre_1", "author", "year", "url", "price"]
+    columns = _PRODUCT_COLUMNS
     query = select(*(getattr(ProductModel, c) for c in columns)).where(
         ProductModel.client_id == client_id,
         ProductModel.product_type == product_type,
@@ -2079,8 +2118,12 @@ def get_recent_viewed_work_ids(
     """Most recently viewed work_ids for this user, most recent last - same order the
     client-side SessionTracker (localStorage) keeps for anonymous visitors, but sourced
     from persisted history so a logged-in user's "for you" recs survive across devices
-    and sessions instead of living only in one browser."""
-    return _recent_viewed_work_ids(client_id, product_type, limit, user_id=user_id)
+    and sessions instead of living only in one browser. The views of the last seconds, maybe not
+    written yet (event_queue.py), come from Redis."""
+    return session_history.with_latest(
+        client_id, product_type, session_history.user(user_id), limit,
+        _recent_viewed_work_ids(client_id, product_type, limit, user_id=user_id),
+    )
 
 
 def get_recent_viewed_work_ids_for_session(
@@ -2218,9 +2261,9 @@ def list_catalogs_for_client(client_id: int) -> list[str]:
 
 def product_exists(client_id: int, product_type: str, work_id: int) -> bool:
     with SessionLocal() as session:
-        return session.get(ProductModel, {
-            "client_id": client_id, "product_type": product_type, "work_id": work_id,
-        }) is not None
+        return session.query(ProductModel.work_id).filter_by(
+            client_id=client_id, product_type=product_type, work_id=work_id,
+        ).first() is not None
 
 
 def count_trainings_today(client_id: int, product_type: str, triggered_by: str) -> int:
@@ -2266,11 +2309,16 @@ def resolve_internal_ids(
         index = _known_catalog_index(client_id, product_type)
         if index is not None and all(e in index.internal for e in wanted):
             return {e: index.internal[e] for e in wanted}
+    seen = _seen_ids(client_id, product_type, kind)
+    known = {e: seen.get(e) for e in wanted}
+    if None not in known.values():
+        return known  # type: ignore[return-value]
 
     with SessionLocal() as session:
         found = _lookup_internal_ids(session, client_id, product_type, kind, wanted)
         missing = [e for e in wanted if e not in found]
         if not missing or not create:
+            seen.update(found)
             return found
 
         # Serialize allocation for this namespace, then re-read: another transaction may
@@ -2295,6 +2343,7 @@ def resolve_internal_ids(
             session.commit()
         else:
             session.rollback()  # ends the transaction, releasing the advisory lock
+        seen.update(found)
         return found
 
 
@@ -2333,6 +2382,10 @@ def resolve_external_ids(client_id: int, product_type: str, kind: str, internal_
 # Writes (ingestion)
 # ---------------------------------------------------------------------------
 
+# A write reads the product first: not its 4.5 KB vector.
+_NO_VECTOR = [defer(ProductModel.embedding)]
+
+
 def upsert_product_profile(
     product_type: str,
     work_id: int,
@@ -2348,7 +2401,7 @@ def upsert_product_profile(
 ) -> bool:
     """Returns True if the product was newly created, False if an existing one was updated."""
     with SessionLocal() as session:
-        obj = session.get(ProductModel, {"client_id": client_id, "product_type": product_type, "work_id": work_id})
+        obj = session.get(ProductModel, {"client_id": client_id, "product_type": product_type, "work_id": work_id}, options=_NO_VECTOR)
         created = obj is None
         if obj is None:
             obj = ProductModel(client_id=client_id, product_type=product_type, work_id=work_id)
@@ -2371,7 +2424,7 @@ def upsert_product_profile(
 
 def delete_product_profile(product_type: str, work_id: int, client_id: int = DEMO_CLIENT_ID) -> bool:
     with SessionLocal() as session:
-        obj = session.get(ProductModel, {"client_id": client_id, "product_type": product_type, "work_id": work_id})
+        obj = session.get(ProductModel, {"client_id": client_id, "product_type": product_type, "work_id": work_id}, options=_NO_VECTOR)
         if obj is None:
             return False
         session.delete(obj)
@@ -2406,15 +2459,12 @@ def _product_record(row) -> dict:
 
 def fetch_product_records(client_id: int, product_type: str, work_ids: list[int]) -> list[dict]:
     """Engine-shaped records (what recommender.present_records takes) for these items."""
-    wanted = list({int(w) for w in work_ids})
+    wanted = sorted({int(w) for w in work_ids})
     if not wanted:
         return []
-    with SessionLocal() as session:
-        rows = session.query(*_PRODUCT_RECORD_COLUMNS).filter(
-            ProductModel.client_id == client_id, ProductModel.product_type == product_type,
-            ProductModel.work_id.in_(wanted),
-        ).all()
-        return [_product_record(r) for r in rows]
+    rows = _catalog(client_id, product_type).rows
+    first, last = catalog_copy.EXTERNAL_ID + 1, catalog_copy.PROPERTIES
+    return [{"work_id": w, **dict(zip(catalog_copy.FIELDS, rows[w][first:last])), "score": None} for w in wanted if w in rows]
 
 
 def fetch_group_records(client_id: int, product_type: str, group_by: str, groups: list[str], limit: int = 500) -> list[dict]:
@@ -2453,12 +2503,15 @@ def delete_catalog(client_id: int, product_type: str) -> int:
     data sources (connectors) configured for this product_type - deleting the catalog's data is a
     separate decision from disconnecting where it came from; see DELETE /data-sources/{id} for
     that. Returns how many items were removed."""
+    write_waiting_events()
     with SessionLocal() as session:
         removed = session.query(ProductModel).filter_by(client_id=client_id, product_type=product_type).delete(synchronize_session=False)
         session.query(IdMapModel).filter_by(client_id=client_id, product_type=product_type, kind=KIND_ITEM).delete(synchronize_session=False)
         session.commit()
     catalog_written(client_id, product_type)
     hot_cache.drop("popularity", client_id, product_type)
+    hot_cache.drop("catalog-open", client_id)
+    session_history.forget(client_id)
     return removed
 
 
@@ -2517,15 +2570,13 @@ def save_catalog_similarity(client_id: int, name: str, weights: dict[str, float]
 
 
 def fetch_catalog_attributes(client_id: int, product_type: str, names: Optional[list[str]] = None) -> tuple[list[int], list[dict]]:
-    """Every item's internal id and properties - those of `names` only, when given."""
-    with SessionLocal() as session:
-        wanted = [ProductModel.properties] if names is None else [ProductModel.properties[n] for n in names]
-        rows = session.query(ProductModel.work_id, *wanted).filter(
-            ProductModel.client_id == client_id, ProductModel.product_type == product_type,
-        ).order_by(ProductModel.work_id).all()
-    if names is None:
-        return [r[0] for r in rows], [r[1] or {} for r in rows]
-    return [r[0] for r in rows], [dict(zip(names, r[1:])) for r in rows]
+    """Every item's internal id and properties - those of `names` only, when given. Shared with
+    the catalog's copy: only read them."""
+    rows = sorted(_catalog(client_id, product_type).rows.items())
+    values = [r[catalog_copy.PROPERTIES] or {} for _, r in rows]
+    if names is not None:
+        values = [{n: v.get(n) for n in names} for v in values]
+    return [w for w, _ in rows], values
 
 
 def forget_catalog(client_id: int, name: str) -> None:
@@ -2541,6 +2592,7 @@ def erase_catalog_data(client_id: int, product_type: str) -> dict[str, int]:
     expects - unlike delete_catalog, which forgets the items only and keeps the interactions
     as collaborative signal. Placements, data sources and trained models are left alone: they
     hold no personal data and are removed (or retrained) on their own. Returns the counts."""
+    write_waiting_events()
     with SessionLocal() as session:
         scope = {"client_id": client_id, "product_type": product_type}
         counts = {
@@ -2553,6 +2605,8 @@ def erase_catalog_data(client_id: int, product_type: str) -> dict[str, int]:
         session.commit()
     catalog_written(client_id, product_type)
     hot_cache.drop("popularity", client_id, product_type)
+    hot_cache.drop("catalog-open", client_id)
+    session_history.forget(client_id)
     return counts
 
 
@@ -2639,6 +2693,16 @@ def insert_interactions(rows: list[dict[str, Any]]) -> int:
             )
         session.commit()
         return inserted
+
+
+def write_waiting_events() -> None:
+    """The views and clicks of the last seconds, still in Redis (event_queue.py), are in the
+    database when this returns. For what is about to read them or change them."""
+    event_queue.queue.drain(insert_interactions)
+
+
+def start_event_writer() -> None:
+    event_queue.queue.start(insert_interactions)
 
 
 def insert_interaction(
@@ -2728,6 +2792,7 @@ def delete_user_data(client_id: int, product_type: str, user_id: int) -> bool:
     """Erases a user: profile, every interaction they generated, and their id mapping (right
     to erasure - an integrator deleting a user expects them gone, not orphaned events still
     steering recommendations). Returns False if there was nothing at all for this user."""
+    write_waiting_events()
     with SessionLocal() as session:
         profile = session.get(UserModel, {"client_id": client_id, "product_type": product_type, "user_id": user_id})
         interactions_deleted = session.query(InteractionModel).filter_by(
@@ -2739,7 +2804,9 @@ def delete_user_data(client_id: int, product_type: str, user_id: int) -> bool:
         if profile is not None:
             session.delete(profile)
         session.commit()
-        return profile is not None or interactions_deleted > 0 or mapping_deleted > 0
+    catalog_written(client_id, product_type)  # their id, kept by every process (_seen_ids)
+    session_history.forget(client_id, product_type, session_history.user(user_id))
+    return profile is not None or interactions_deleted > 0 or mapping_deleted > 0
 
 
 def count_user_signal_interactions(client_id: int, product_type: str, user_id: int) -> int:
@@ -3873,6 +3940,7 @@ def link_session_to_user(client_id: int, product_type: str, session_id: str, int
     once they log in ... one UPDATE is all it takes") - only rows not already attributed to a
     user (user_id IS NULL) are touched, so a session that already has its own history stays
     that way rather than being silently reassigned. Returns how many rows were updated."""
+    write_waiting_events()
     with SessionLocal() as session:
         result = session.query(InteractionModel).filter(
             InteractionModel.client_id == client_id, InteractionModel.product_type == product_type,
@@ -3904,6 +3972,7 @@ def count_recent_interactions_by_type(client_id: int, event_type: str, since, pl
     catalog-wide (placement=None) for view/add_to_cart/purchase, which aren't always tagged to
     one placement - a store-wide funnel event, not a recommendation-attribution one. `until`:
     open-ended (through now) unless given - only the performance dashboard's summary bounds it."""
+    write_waiting_events()
     with SessionLocal() as session:
         query = session.query(InteractionModel).filter(
             InteractionModel.client_id == client_id, InteractionModel.event_type == event_type,
@@ -3937,6 +4006,7 @@ def list_recent_recommendation_calls(client_id: int, placement: str, since, limi
 def list_recent_interactions(client_id: int, event_types: list[str], since, limit: int = 20, placement: Optional[str] = None) -> list[dict]:
     """external item_id, resolved from the internal work_id each row actually stores - see
     IdMapModel. `placement` narrows to one placement's own tagged rows when given."""
+    write_waiting_events()
     with SessionLocal() as session:
         query = session.query(InteractionModel).filter(
             InteractionModel.client_id == client_id, InteractionModel.event_type.in_(event_types),

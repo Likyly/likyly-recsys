@@ -680,6 +680,23 @@ def run_auto_retrain_job(job_id: str, client_id: int, product_type: str, key: tu
         _auto_retrain_in_progress.discard(key)
 
 
+# Views are frequent, and counting them reads the database: once a minute per catalog.
+_RETRAIN_CHECK_SECONDS = 60.0
+_retrain_checked_at: dict[tuple[int, str], float] = {}
+
+
+def _after_recorded(outcome, client_id: int, product_type: str, background_tasks: BackgroundTasks) -> None:
+    """Retrain if the events just recorded are the ones that were missing."""
+    if not outcome.carries_signal:
+        return
+    if outcome.queued:
+        now = time.monotonic()
+        if now - _retrain_checked_at.get((client_id, product_type), float("-inf")) < _RETRAIN_CHECK_SECONDS:
+            return
+        _retrain_checked_at[(client_id, product_type)] = now
+    maybe_trigger_auto_retrain(client_id, product_type, background_tasks)
+
+
 def maybe_trigger_auto_retrain(client_id: int, product_type: str, background_tasks: BackgroundTasks) -> None:
     key = (client_id, product_type)
     if key in _auto_retrain_in_progress:
@@ -2043,8 +2060,7 @@ async def import_my_interactions(
             errors.append({"row": i + df.attrs["first_row"], "message": _row_error_message(error)})
 
     outcome = record_events(client_id, data_product_type, events)
-    if outcome.carries_signal:
-        maybe_trigger_auto_retrain(client_id, data_product_type, background_tasks)
+    _after_recorded(outcome, client_id, data_product_type, background_tasks)
 
     return _import_summary(len(df), errors)
 
@@ -2727,8 +2743,7 @@ def _record_one(caller: Caller, request: Request, product_type: str, event_type:
     specialized routes are only URL shortcuts for the generic one, never a second
     implementation."""
     outcome = _record(caller, request, product_type, [(event_type, payload)])
-    if outcome.carries_signal:
-        maybe_trigger_auto_retrain(caller.client_id, product_type, background_tasks)
+    _after_recorded(outcome, caller.client_id, product_type, background_tasks)
     duplicate = outcome.duplicates > 0
     return EventResult(
         message=f"{label} event already recorded (duplicate event_id ignored)" if duplicate else f"{label} event recorded",
@@ -2801,8 +2816,7 @@ def events_batch(
     `event_id` was already recorded are skipped and counted in `duplicates`. Accepts the public key."""
     client_id = caller.client_id
     outcome = _record(caller, request, data_product_type, [(e.event_type, e) for e in payload.events])
-    if outcome.carries_signal:
-        maybe_trigger_auto_retrain(client_id, data_product_type, background_tasks)
+    _after_recorded(outcome, client_id, data_product_type, background_tasks)
     log_event(
         "events_batch", client_id=client_id, product_type=data_product_type,
         received=len(payload.events), accepted=outcome.accepted, duplicates=outcome.duplicates,
@@ -3863,6 +3877,7 @@ if __name__ == "__main__":
     retention.start_daily_purge()
     # The recommendation traces waiting in Redis, written in batches (rec_log_queue.py).
     rec_log_queue.start(db.store_recommendations)
+    db.start_event_writer()  # the views and clicks waiting in Redis, the same way (event_queue.py)
     db.start_usage_flusher()  # the API calls counted per workspace, written in groups
     # The prospects' demo workspace's made-up traffic, only with LIKYLY_DEMO_SHOWROOM=on (demo_showroom.py).
     demo_showroom.start_hourly_refresh()

@@ -8,14 +8,18 @@ What lives there (prefix `likyly:`):
            it fails or the API is overloaded (placement_service.run_recommend);
 - gen:*    generations - a purge, a catalog write or a visitor's new event bumps one, and the
            answers keyed with the old value are no longer read;
-- sess:*   an anonymous visitor's recently viewed products (session_history.py), half an hour;
-- q:rec    the recommendation traces waiting to be written to PostgreSQL (rec_log_queue.py).
+- sess:*   a visitor's recently viewed products (session_history.py), an hour at most;
+- cat:*    a copy of each catalog (catalog_copy.py), a week: a process that starts reads the
+           differences from PostgreSQL, not every catalog;
+- evt:*    the event_ids of the last hour's views and clicks (event_queue.py);
+- q:rec, q:evt  the recommendation traces and the events waiting to be written to PostgreSQL
+           (write_queue.py).
 
 Redis is a help, never a requirement: without REDIS_URL, or while Redis does not answer, every
 caller falls back to what it did before Redis (in-process caches, direct writes). A failed call
 pauses Redis for PAUSE_SECONDS so a dead Redis costs one short timeout, not one per request.
-Cache keys all carry a TTL and the queue none: with `maxmemory-policy volatile-lru` Redis evicts
-old answers when full, never a trace waiting to be written.
+Cache keys all carry a TTL and the queues none: with `maxmemory-policy volatile-lru` Redis evicts
+old answers when full, never a row waiting to be written.
 """
 from __future__ import annotations
 

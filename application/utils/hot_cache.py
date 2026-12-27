@@ -6,6 +6,9 @@ The database is not on the API's machine (Supabase: about 14 ms a round trip, an
 traffic is metered). A page view must not read it when nothing changed: rec_cache.py keeps whole
 answers, this cache keeps what computing an answer needs.
 
+A catalog that changed is not read again as a whole: catalog_copy.py keeps a copy of it and
+reads the differences.
+
 How an entry stops being served:
 - the write that changes it drops it at once (`drop`, called by db.py);
 - a catalog's entries also carry the catalog's `version` (db.catalog_version, a token kept in

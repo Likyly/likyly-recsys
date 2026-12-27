@@ -170,10 +170,16 @@ process of the API; without Redis, or while it is down, the API falls back to a 
 memory (anonymous answers only).
 
 An answer that is not in Redis is computed from memory, not from PostgreSQL
-(`application/utils/hot_cache.py`): the catalog, its ids, properties and text similarity are read
-once, then again only when the catalog is written (`db.catalog_version`); placements, plans and API
-keys are kept a minute and dropped by the write that changes them. A `HIT` runs no SQL query at
-all; its trace and the usage counter are written in groups, in the background.
+(`application/utils/hot_cache.py`): the catalog, its ids, properties and text similarity are kept
+until the catalog is written (`db.catalog_version`); placements, plans and API keys are kept a
+minute and dropped by the write that changes them. A written catalog is not read again as a whole:
+`application/utils/catalog_copy.py` compares its state (one line) and reads the products that
+changed. A copy stays in Redis, so a restart reads the differences too. A `HIT` runs no SQL query
+at all; its trace and the usage counter are written in groups, in the background.
+
+Views, impressions and clicks are answered from Redis and written to PostgreSQL in groups every two
+seconds (`application/utils/event_queue.py`); purchases, carts and custom event types are written
+before the answer.
 
 ### Under load
 
@@ -191,7 +197,8 @@ themselves too: the modules (WordPress, PrestaShop, Magento) wait 2 seconds at m
 shop's own products otherwise; the JS SDK stops calling for 30 seconds after a failure.
 
 The trace of each recommendation served is pushed to Redis and written to PostgreSQL in batches
-every second (`application/utils/rec_log_queue.py`), not one INSERT per call.
+every second (`application/utils/rec_log_queue.py`), not one INSERT per call. A row leaves Redis
+only once PostgreSQL has it: a deploy in the middle of a write loses nothing.
 
 ### Pro: anonymous recommendations that follow the visit
 
