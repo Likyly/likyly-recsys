@@ -31,12 +31,11 @@ import pandas as pd  # noqa: E402
 from exploreData import get_data, get_data_similarities, get_data_users_purchases, stopwords_terms  # noqa: E402
 from modelData import (  # noqa: E402
     SEMANTIC_BLEND_WEIGHT, _model_path, build_user_item_matrix, compute_popularity_scores,
-    get_cosine_similarities_cached, load_model, predict_items_from_user_api,
+    text_similarity, load_model, predict_items_from_user_api,
 )
-import hot_cache  # noqa: E402
 from attribute_similarity import AttributeIndex, BlendedSimilarity  # noqa: E402
 from db import (  # noqa: E402
-    PLAN_PRO, PLAN_PRO_MAX, PLAN_UNLIMITED, fetch_catalog_attributes, get_catalog_similarity, get_client_plan,
+    PLAN_PRO, PLAN_PRO_MAX, PLAN_UNLIMITED, catalog_cached, fetch_catalog_attributes, get_catalog_similarity, get_client_plan,
     KIND_ITEM, KIND_USER, PURCHASE, co_purchased_work_ids, co_purchased_with_any, count_user_signal_interactions, fetch_item_properties,
     find_similar_by_embedding, get_active_model_version, get_dominant_event_type,
     get_recent_viewed_work_ids, get_recent_viewed_work_ids_for_session, resolve_external_ids,
@@ -126,8 +125,7 @@ def _attribute_index(client_id: int, product_type: str, names: list[str], work_i
         ids, values = fetch_catalog_attributes(client_id, product_type, names)
         by_id = dict(zip(ids, values))
         return AttributeIndex(work_ids, {n: [by_id.get(w, {}).get(n) for w in work_ids] for n in names})
-    key = ("products", client_id, product_type, "attributes", tuple(names))
-    index = hot_cache.get_or_load(key, load)
+    index = catalog_cached(client_id, product_type, ("attributes", tuple(names)), load, copied=False)
     # The products were read again since (another process wrote one): line the two up again.
     return index if index.work_ids == work_ids else load()
 
@@ -136,13 +134,15 @@ def _catalog_similarity(client_id: int, product_type: str, weights: Optional[dic
     """(catalog, similarity matrix, work_id -> matrix row). The matrix rows are positional in
     `catalog` - get_data_similarities never drops rows precisely so that holds. The matrix is the
     texts' cosine similarity, or a BlendedSimilarity when characteristics count too: the catalog's
-    own choice, or `weights` when given (a choice being tried, {} for the texts alone)."""
-    data_works = get_data(product_type, product_id=None, count=None, client_id=client_id)
-    data_similarities = get_data_similarities(data_works)
-    cosine_sim, _ = get_cosine_similarities_cached(
-        data_works, data_similarities['bag_of_words'], stopwords_terms, "Tfidf", client_id, product_type
-    )
-    work_id_to_idx = dict(zip(data_works['work_id'], range(len(data_works))))
+    own choice, or `weights` when given (a choice being tried, {} for the texts alone).
+    All three are shared by every call until the catalog changes: only read them."""
+    def load():
+        # Cleaning every text and vectorizing them is most of an answer's time: done once per
+        # version of the catalog, not once per call.
+        works = get_data(product_type, product_id=None, count=None, client_id=client_id)
+        similarity = text_similarity(get_data_similarities(works)['bag_of_words'], stopwords_terms)
+        return works, similarity, dict(zip(works['work_id'], range(len(works))))
+    data_works, cosine_sim, work_id_to_idx = catalog_cached(client_id, product_type, ("text",), load, copied=False)
     chosen = similarity_weights(client_id, product_type) if weights is None else weights
     if chosen and not data_works.empty:
         index = _attribute_index(client_id, product_type, sorted(chosen), [int(w) for w in data_works['work_id']])

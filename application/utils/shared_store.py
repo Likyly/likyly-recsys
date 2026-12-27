@@ -1,7 +1,8 @@
 """Redis, shared by every process of the API (REDIS_URL, e.g. redis://recsys-redis:6379/0).
 
 What lives there (prefix `likyly:`):
-- rec:*    recommendation answers (rec_cache.py): an hour when anonymous, a minute when they
+- catver:* each catalog's version (db.catalog_version): renewed by every write to it;
+- rec:*    recommendation answers (rec_cache.py): a day at most when anonymous, a minute when they
            are one visitor's own (signed in, or a Pro session);
 - stale:*  the last anonymous answer of each block, a day: what a block gets when computing
            it fails or the API is overloaded (placement_service.run_recommend);

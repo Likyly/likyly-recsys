@@ -5,6 +5,7 @@ import pytest
 
 import attribute_similarity as sim
 import db
+import modelData
 import recommender
 from attribute_similarity import AttributeIndex, BlendedSimilarity, describe
 
@@ -99,7 +100,7 @@ def test_a_number_with_one_value_tells_nothing_apart_and_examples_read_well():
 # --- the engine ---
 
 def test_nothing_chosen_changes_nothing(pro):
-    assert isinstance(recommender._catalog_similarity(pro, CATALOG)[1], np.ndarray)
+    assert isinstance(recommender._catalog_similarity(pro, CATALOG)[1], modelData.TextSimilarity)
     assert ranked(pro, "a") == ranked(pro, "a", weights={})
 
 
@@ -123,7 +124,7 @@ def test_the_saved_choice_reaches_every_ranking_by_likeness(http, pro):
     assert {i for i, w in work.items() if same[position[w]] == 1} == {"c", "d", "e"}
     # Back on Free: the choice is kept but doesn't apply.
     db.set_client_plan(pro, db.PLAN_FREE)
-    assert isinstance(recommender._catalog_similarity(pro, CATALOG)[1], np.ndarray)
+    assert isinstance(recommender._catalog_similarity(pro, CATALOG)[1], modelData.TextSimilarity)
     assert db.get_catalog_similarity(pro, CATALOG) == {"aircraft": 3}
 
 

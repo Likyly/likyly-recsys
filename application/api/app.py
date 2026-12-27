@@ -3863,6 +3863,7 @@ if __name__ == "__main__":
     retention.start_daily_purge()
     # The recommendation traces waiting in Redis, written in batches (rec_log_queue.py).
     rec_log_queue.start(db.store_recommendations)
+    db.start_usage_flusher()  # the API calls counted per workspace, written in groups
     # The prospects' demo workspace's made-up traffic, only with LIKYLY_DEMO_SHOWROOM=on (demo_showroom.py).
     demo_showroom.start_hourly_refresh()
     # The audit's follow-up email, 48 hours after a full report was asked for (audit_followup.py).

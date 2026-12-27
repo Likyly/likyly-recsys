@@ -824,9 +824,11 @@ def compute_popularity_scores(product_type, client_id=DEMO_CLIENT_ID):
     view contribution here that didn't exist before (views are still weighted far lower,
     0.2 vs purchase's 3.0), which is the intended behavior for a vertical (e.g. a
     content site) that has no "purchase"-equivalent event at all.
-    Kept a minute (hot_cache.py): every recommendation call needs it, new events show within that."""
+    Kept ten minutes (hot_cache.py): every computed recommendation needs it, and a ranking over
+    months of events doesn't move in ten minutes."""
     return hot_cache.get_or_load(
         ("popularity", client_id, product_type), lambda: _compute_popularity_scores(product_type, client_id),
+        ttl=hot_cache.POPULARITY_TTL_SECONDS,
     )
 
 
@@ -975,32 +977,32 @@ def model_vectorization_cosine_similarities(data_works, data_similarities, stopw
     return cosine_sim, indices
 
 
-# In-memory cache for the (expensive) vectorization + full pairwise cosine similarity
-# computation, which was previously recomputed from scratch on every single recommendation
-# request - O(n^2) in catalog size. Keyed by (client_id, product_type); invalidated
-# automatically whenever the underlying bag-of-words content changes (product added,
-# edited or removed), by comparing against a hash of that content rather than relying on
-# a manually-maintained version counter that could drift out of sync with actual writes.
-_COSINE_SIM_CACHE: dict[tuple, dict] = {}
+class TextSimilarity:
+    """The catalog's text cosine similarity matrix (`matrix[i]`, `matrix[i, j]`, `.shape`), one row
+    computed when it is asked for. Only the sparse TF-IDF vectors are kept: the whole matrix holds
+    n x n numbers (800 MB for 10,000 products), when an answer reads one to ten rows of it."""
+
+    def __init__(self, vectors):
+        self._vectors = vectors
+        self.shape = (vectors.shape[0], vectors.shape[0])
+        self._last = {}  # the rows an answer reads several times
+
+    def __getitem__(self, key):
+        if isinstance(key, tuple):
+            return self[key[0]][key[1]]
+        i = int(key)
+        row = self._last.get(i)
+        if row is None:
+            row = cosine_similarity(self._vectors[i], self._vectors)[0]
+            if len(self._last) >= 32:
+                self._last = {}
+            self._last[i] = row
+        return row
 
 
-def get_cosine_similarities_cached(data_works, data_similarities, stopwords_terms, typeOfVec, client_id, product_type):
-    cache_key = (client_id, product_type)
-    signature = hash(tuple(data_similarities.tolist()))
-
-    cached = _COSINE_SIM_CACHE.get(cache_key)
-    if cached is not None and cached["signature"] == signature:
-        return cached["cosine_sim"], cached["indices"]
-
-    cosine_sim, indices = model_vectorization_cosine_similarities(
-        data_works, data_similarities, stopwords_terms, typeOfVec=typeOfVec
-    )
-    _COSINE_SIM_CACHE[cache_key] = {
-        "signature": signature,
-        "cosine_sim": cosine_sim,
-        "indices": indices,
-    }
-    return cosine_sim, indices
+def text_similarity(bags_of_words, stopwords_terms):
+    """TextSimilarity of these texts, one per product, in their order."""
+    return TextSimilarity(TfidfVectorizer(stop_words=stopwords_terms).fit_transform(bags_of_words))
 
 
 

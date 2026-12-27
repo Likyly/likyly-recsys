@@ -61,9 +61,7 @@ def test_revoking_a_site_key_stops_only_that_one(http, seeded):
 
 def test_a_site_key_of_an_inactive_workspace_is_refused(http, seeded):
     _, raw = db.create_site_public_key(seeded.client_id, "shop.example.com")
-    with db.SessionLocal() as session:
-        session.query(db.ClientModel).filter_by(id=seeded.client_id).update({"is_active": False})
-        session.commit()
+    assert db.set_client_active(seeded.client_id, False)
     assert view(http, raw).status_code == 401
 
 

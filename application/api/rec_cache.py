@@ -4,7 +4,10 @@ this process.
 For a visitor with no user_id, a placement's answer for one product depends only on the catalog
 and the placement's configuration (the "content" strategy: the products closest to the current
 one). Every anonymous visitor of that product page would make LIKYLY compute the same list:
-this cache keeps it for TTL_SECONDS, so a busy page costs one computation an hour.
+this cache keeps it until the catalog or the placement changes, CONTENT_TTL_SECONDS at most. An
+hour was not enough: a shop's visits (and the crawlers') spread over hundreds of products, each
+seen a few times a day, and nearly every call was computed again. Popular lists, which move with
+the visits, are kept TTL_SECONDS.
 
 A signed-in visitor's answer (and, on Pro, an anonymous visitor's when it follows the session)
 is theirs alone: with Redis it is kept PERSONAL_TTL_SECONDS under a key of its own, and the
@@ -44,6 +47,7 @@ import hot_cache
 import shared_store
 
 TTL_SECONDS = 3600
+CONTENT_TTL_SECONDS = 24 * 3600
 PERSONAL_TTL_SECONDS = 60
 STALE_TTL_SECONDS = 24 * 3600
 MAX_ENTRIES = 50_000
@@ -167,6 +171,11 @@ def put(cache_key: tuple, value: Any, *, ttl: float = TTL_SECONDS, now: Optional
         _entries.move_to_end(cache_key)
         while len(_entries) > MAX_ENTRIES:
             _entries.popitem(last=False)
+
+
+def shared_ttl(strategy: str) -> int:
+    """How long an answer shared by anonymous visitors is kept."""
+    return CONTENT_TTL_SECONDS if strategy == "content" else TTL_SECONDS
 
 
 def put_stale(cache_key: tuple, value: Any) -> None:

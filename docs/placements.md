@@ -145,8 +145,8 @@ A site calls `/recommend` on every page view, so LIKYLY does not recompute what 
 knows (`application/api/rec_cache.py`):
 
 - **Server side.** For a visitor with no `user_id`, the answer for one product depends only on
-  the catalog and the placement: it is kept for an hour per (placement, product, limit, other
-  context) and shared by every anonymous visitor. The `X-Likyly-Cache` response header says
+  the catalog and the placement: it is kept until one of them changes, a day at most (an hour
+  for a popular list), per (placement, product, limit, other context), and shared by every anonymous visitor. The `X-Likyly-Cache` response header says
   `HIT`, `MISS`, `BYPASS` (signed-in visitor, or a Pro session mix: see below) or `DEGRADED`
   (see "Under load"). Each call still gets its own `recommendation_id`, so attribution is
   unchanged.
@@ -169,6 +169,12 @@ The server cache lives in Redis (`REDIS_URL`, `application/utils/shared_store.py
 process of the API; without Redis, or while it is down, the API falls back to a cache in its own
 memory (anonymous answers only).
 
+An answer that is not in Redis is computed from memory, not from PostgreSQL
+(`application/utils/hot_cache.py`): the catalog, its ids, properties and text similarity are read
+once, then again only when the catalog is written (`db.catalog_version`); placements, plans and API
+keys are kept a minute and dropped by the write that changes them. A `HIT` runs no SQL query at
+all; its trace and the usage counter are written in groups, in the background.
+
 ### Under load
 
 A merchant's launch or flash sale sends many visitors at once. When this process is already
@@ -178,7 +184,7 @@ fails, a call not in a cache gets, instead of waiting or an error, with `X-Likyl
 1. the answer anonymous visitors share for this spot (a signed-in shopper sees the product's
    neighbours rather than their own selection for a while);
 2. else the block's last good answer (kept a day in Redis);
-3. else the shared answer, computed and kept an hour for the next visitors of this product.
+3. else the shared answer, computed and kept for the next visitors of this product.
 
 A degraded answer does not take out what this visitor already bought. The stores protect
 themselves too: the modules (WordPress, PrestaShop, Magento) wait 2 seconds at most and show the

@@ -9,10 +9,14 @@ create_client()/get_client_and_scope_by_api_key().
 Content profile (title/description/genre_1) is optional: only needed for content-based,
 hybrid or session recommendations. Collaborative filtering only needs `interactions`.
 """
+import atexit
+import copy
 import hashlib
 import logging
 import os
 import secrets
+import threading
+import time
 import zlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -45,7 +49,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import aliased, declarative_base, sessionmaker
 
 logger = logging.getLogger(__name__)
 
@@ -1198,6 +1202,20 @@ def get_client_and_scope_by_api_key(raw_key: str) -> Optional[tuple[int, str]]:
     separate lookups rather than one query with an OR, since a client's two keys are
     independent unique values that can each be rotated on their own schedule."""
     key_hash = hash_api_key(raw_key)
+    # Read on every call, so kept a minute; whatever stops a key drops them all at once
+    # (api_keys_changed). A key that doesn't work is never kept: it may be created next.
+    found = hot_cache.get_or_load(("api_key", key_hash), lambda: _load_client_and_scope(key_hash))
+    if found is None:
+        hot_cache.forget(("api_key", key_hash))
+    return found
+
+
+def api_keys_changed() -> None:
+    """After every committed write that stops a key or a workspace: it is refused from the next call."""
+    hot_cache.drop("api_key")
+
+
+def _load_client_and_scope(key_hash: str) -> Optional[tuple[int, str]]:
     with SessionLocal() as session:
         client = session.query(ClientModel).filter_by(secret_key_hash=key_hash, is_active=True).first()
         if client:
@@ -1294,32 +1312,73 @@ def _load_client_created_at(client_id: int) -> Optional[datetime]:
 # Debounces last_used_at writes so a busy client doesn't cause one on every single
 # request - refreshed at most once per this many seconds per client.
 _LAST_USED_DEBOUNCE_SECONDS = 60
-_last_used_write_cache: dict[int, datetime] = {}
+
+
+# Calls counted since the last write, per (workspace, UTC day). Counting each call in PostgreSQL
+# was a write per page view; they are added up here and written every USAGE_FLUSH_SECONDS.
+USAGE_FLUSH_SECONDS = float(os.environ.get("LIKYLY_USAGE_FLUSH_SECONDS", "30"))
+_usage_lock = threading.Lock()
+_usage_pending: dict[tuple[int, Any], int] = {}
+_usage_written_at = 0.0
 
 
 def touch_client_usage(client_id: int) -> None:
     """Called (as a background task, off the request's critical path - see
-    get_current_client_id) on every authenticated recsys API request: increments
-    today's usage counter and refreshes last_used_at, so /admin can show real
-    "is this key alive" and volume-over-time signals instead of nothing at all."""
-    now = utcnow()
-    with SessionLocal() as session:
-        session.execute(
-            text("""
-                INSERT INTO api_usage_daily (client_id, date, request_count)
-                VALUES (:client_id, :date, 1)
-                ON CONFLICT (client_id, date)
-                DO UPDATE SET request_count = api_usage_daily.request_count + 1
-            """),
-            {"client_id": client_id, "date": now.date()},
-        )
+    get_current_client_id) on every authenticated recsys API request: counts it for today, so
+    /admin can show real "is this key alive" and volume-over-time signals. Written in groups
+    (flush_client_usage), at most USAGE_FLUSH_SECONDS late."""
+    with _usage_lock:
+        day = (client_id, utcnow().date())
+        _usage_pending[day] = _usage_pending.get(day, 0) + 1
+        due = time.monotonic() - _usage_written_at >= USAGE_FLUSH_SECONDS
+    if due:
+        flush_client_usage()
 
-        last_write = _last_used_write_cache.get(client_id)
-        if last_write is None or (now - last_write).total_seconds() > _LAST_USED_DEBOUNCE_SECONDS:
-            session.query(ClientModel).filter_by(id=client_id).update({"last_used_at": now})
-            _last_used_write_cache[client_id] = now
 
-        session.commit()
+def flush_client_usage() -> None:
+    """Writes the calls counted so far, and last_used_at. Also run by usage_flusher and at exit."""
+    global _usage_written_at
+    with _usage_lock:
+        pending = dict(_usage_pending)
+        _usage_pending.clear()
+        _usage_written_at = time.monotonic()
+    if not pending:
+        return
+    try:
+        with SessionLocal() as session:
+            for (client_id, day), calls in sorted(pending.items()):
+                session.execute(
+                    text("""
+                        INSERT INTO api_usage_daily (client_id, date, request_count)
+                        SELECT :client_id, :date, :calls WHERE EXISTS (SELECT 1 FROM clients WHERE id = :client_id)
+                        ON CONFLICT (client_id, date)
+                        DO UPDATE SET request_count = api_usage_daily.request_count + :calls
+                    """),
+                    {"client_id": client_id, "date": day, "calls": calls},
+                )
+            for client_id in sorted({c for c, _ in pending}):
+                session.query(ClientModel).filter_by(id=client_id).update({"last_used_at": utcnow()})
+            session.commit()
+    except Exception:
+        with _usage_lock:  # not written: counted again with the next ones
+            for day, calls in pending.items():
+                _usage_pending[day] = _usage_pending.get(day, 0) + calls
+        raise
+
+
+def start_usage_flusher() -> threading.Thread:
+    """Writes the last calls of a quiet spell, which no later call would (app.py's __main__)."""
+    def loop() -> None:
+        while True:
+            time.sleep(USAGE_FLUSH_SECONDS)
+            try:
+                flush_client_usage()
+            except Exception as error:
+                logger.error("API usage not written, kept for the next round: %s", error)
+    atexit.register(flush_client_usage)
+    thread = threading.Thread(target=loop, name="usage-flusher", daemon=True)
+    thread.start()
+    return thread
 
 
 # Extra per-workspace figures for the back-office lists (correlated subqueries: a handful of
@@ -1443,6 +1502,7 @@ def link_platform_shop(client_id: int, platform: str, external_id: str) -> dict:
         link = PlatformLinkModel(client_id=client_id, platform=platform, external_id=external_id)
         session.add(link)
         session.commit()
+        api_keys_changed()
         return {"shop": link.external_id, "linked_at": link.linked_at}
 
 
@@ -1483,11 +1543,13 @@ def claim_platform_connect(platform: str, external_id: str, state: str) -> Optio
         client = session.get(ClientModel, client_id)
         workspace = (client.display_name or client.name) if client else None
         session.commit()
+        api_keys_changed()
     name = f"{platform.capitalize()} · {external_id}"
     # The previous keys this shop got by connection make way for the new ones.
     with SessionLocal() as session:
         session.query(PublicKeyModel).filter_by(client_id=client_id, name=name, revoked_at=None).update({"revoked_at": utcnow()})
         session.commit()
+        api_keys_changed()
     _, public_key = create_site_public_key(client_id, name, enforce_limit=False)
     secret_key = generate_api_key("sk")
     link_platform_shop(client_id, platform, external_id)
@@ -1496,6 +1558,7 @@ def claim_platform_connect(platform: str, external_id: str, state: str) -> Optio
             {"key_hash": hash_api_key(secret_key), "key_hint": key_hint(secret_key)}
         )
         session.commit()
+        api_keys_changed()
     return {
         "client_id": client_id, "public_key": public_key, "secret_key": secret_key,
         "workspace": workspace,
@@ -1512,6 +1575,7 @@ def unlink_platform_shop(client_id: int, platform: str) -> bool:
     with SessionLocal() as session:
         deleted = session.query(PlatformLinkModel).filter_by(client_id=client_id, platform=platform).delete()
         session.commit()
+        api_keys_changed()
         return deleted > 0
 
 
@@ -1617,6 +1681,7 @@ def regenerate_secret_key(client_id: int) -> str:
             "secret_key_hash": hash_api_key(raw_key), "secret_key_hint": key_hint(raw_key), "secret_key_rotated_at": utcnow(),
         })
         session.commit()
+        api_keys_changed()
     return raw_key
 
 
@@ -1630,6 +1695,7 @@ def regenerate_public_key(client_id: int) -> str:
             "public_key_hash": hash_api_key(raw_key), "public_key_hint": key_hint(raw_key), "public_key_rotated_at": utcnow(),
         })
         session.commit()
+        api_keys_changed()
     return raw_key
 
 
@@ -1647,6 +1713,7 @@ def revoke_secret_key(client_id: int) -> None:
     with SessionLocal() as session:
         session.query(ClientModel).filter_by(id=client_id).update({"secret_key_hash": None, "secret_key_hint": None})
         session.commit()
+        api_keys_changed()
 
 
 def revoke_public_key(client_id: int) -> None:
@@ -1654,6 +1721,7 @@ def revoke_public_key(client_id: int) -> None:
     with SessionLocal() as session:
         session.query(ClientModel).filter_by(id=client_id).update({"public_key_hash": None, "public_key_hint": None})
         session.commit()
+        api_keys_changed()
 
 
 def set_client_active(client_id: int, is_active: bool) -> bool:
@@ -1663,6 +1731,7 @@ def set_client_active(client_id: int, is_active: bool) -> bool:
     with SessionLocal() as session:
         result = session.query(ClientModel).filter_by(id=client_id).update({"is_active": is_active})
         session.commit()
+        api_keys_changed()
         return result > 0
 
 
@@ -1711,6 +1780,7 @@ def delete_client(client_id: int) -> bool:
             session.query(DataSourceModel).filter(DataSourceModel.id.in_(source_ids)).delete(synchronize_session=False)
         session.delete(client)
         session.commit()
+        api_keys_changed()
     hot_cache.drop_client(client_id)
     return True
 
@@ -1742,6 +1812,67 @@ def _item_sort_clause(sort: str):
     return ordered.nulls_last(), ProductModel.work_id
 
 
+def _catalog_version_key(client_id: int, product_type: str) -> str:
+    return f"{shared_store.PREFIX}catver:{client_id}:{product_type}"
+
+
+def catalog_version(client_id: int, product_type: str) -> Optional[str]:
+    """A token renewed by every write to this catalog, shared by every process through Redis (one
+    local read, well under a millisecond). None without Redis. Random, not a counter: a Redis
+    restarted empty must not come back to a value already seen."""
+    name = _catalog_version_key(client_id, product_type)
+    found = shared_store.run(lambda c: c.get(name), None)
+    if found is None and shared_store.enabled():
+        def first(c: Any) -> Any:
+            c.set(name, secrets.token_hex(8), nx=True)
+            return c.get(name)
+        found = shared_store.run(first, None)
+    return found.decode() if isinstance(found, bytes) else found
+
+
+def catalog_written(client_id: int, product_type: str) -> None:
+    """After every committed write to a catalog: what is kept of it is dropped here, and ignored
+    by the other processes."""
+    hot_cache.drop("products", client_id, product_type)
+    shared_store.run(lambda c: c.set(_catalog_version_key(client_id, product_type), secrets.token_hex(8)), None)
+
+
+def catalog_cached(client_id: int, product_type: str, name: tuple, load: Any, *, copied: bool = True) -> Any:
+    """hot_cache for what only depends on the catalog: kept until the catalog is written. Without
+    Redis there is no version to check, so it is kept a minute only."""
+    version = catalog_version(client_id, product_type)
+    return hot_cache.get_or_load(
+        ("products", client_id, product_type, *name), load, version=version, copied=copied,
+        ttl=hot_cache.CATALOG_TTL_SECONDS if version is not None else hot_cache.TTL_SECONDS,
+    )
+
+
+class _CatalogIndex:
+    """The catalog's ids both ways and its properties: what presenting items needs. Read only."""
+
+    def __init__(self, external: dict[int, str], properties: dict[int, Optional[dict]]):
+        self.external = external
+        self.internal = {e: i for i, e in external.items()}
+        self.properties = properties
+
+
+def _catalog_index(client_id: int, product_type: str) -> _CatalogIndex:
+    def load() -> _CatalogIndex:
+        with SessionLocal() as session:
+            rows = session.query(ProductModel.work_id, ProductModel.properties, IdMapModel.external_id).outerjoin(
+                IdMapModel,
+                (IdMapModel.client_id == ProductModel.client_id) & (IdMapModel.product_type == ProductModel.product_type)
+                & (IdMapModel.kind == KIND_ITEM) & (IdMapModel.internal_id == ProductModel.work_id),
+            ).filter(ProductModel.client_id == client_id, ProductModel.product_type == product_type).all()
+        return _CatalogIndex({r[0]: r[2] for r in rows if r[2] is not None}, {r[0]: r[1] for r in rows})
+    return catalog_cached(client_id, product_type, ("index",), load, copied=False)
+
+
+def _known_catalog_index(client_id: int, product_type: str) -> Optional[_CatalogIndex]:
+    """The index if it is already in memory: an event must not load a whole catalog for one id."""
+    return hot_cache.peek(("products", client_id, product_type, "index"), version=catalog_version(client_id, product_type))
+
+
 def fetch_products(
     product_type: str,
     work_id: Optional[int] = None,
@@ -1753,9 +1884,8 @@ def fetch_products(
 ) -> pd.DataFrame:
     if work_id is None and count is None and not offset and not search and sort == DEFAULT_ITEM_SORT:
         # The whole catalog, read several times by every recommendation call: see hot_cache.py.
-        return hot_cache.get_or_load(
-            ("products", client_id, product_type),
-            lambda: _fetch_products(product_type, None, None, client_id, None, None, sort),
+        return catalog_cached(
+            client_id, product_type, (), lambda: _fetch_products(product_type, None, None, client_id, None, None, sort),
         )
     return _fetch_products(product_type, work_id, count, client_id, offset, search, sort)
 
@@ -2132,6 +2262,10 @@ def resolve_internal_ids(
     wanted = list(dict.fromkeys(external_ids))
     if not wanted:
         return {}
+    if kind == KIND_ITEM:
+        index = _known_catalog_index(client_id, product_type)
+        if index is not None and all(e in index.internal for e in wanted):
+            return {e: index.internal[e] for e in wanted}
 
     with SessionLocal() as session:
         found = _lookup_internal_ids(session, client_id, product_type, kind, wanted)
@@ -2180,12 +2314,19 @@ def resolve_external_ids(client_id: int, product_type: str, kind: str, internal_
     wanted = list({int(i) for i in internal_ids})
     if not wanted:
         return {}
+    known: dict[int, str] = {}
+    if kind == KIND_ITEM:
+        external = _catalog_index(client_id, product_type).external
+        known = {i: external[i] for i in wanted if i in external}
+        wanted = [i for i in wanted if i not in known]  # an item no longer in the catalog keeps its id
+        if not wanted:
+            return known
     with SessionLocal() as session:
         rows = session.query(IdMapModel.internal_id, IdMapModel.external_id).filter(
             IdMapModel.client_id == client_id, IdMapModel.product_type == product_type,
             IdMapModel.kind == kind, IdMapModel.internal_id.in_(wanted),
         ).all()
-        return {r.internal_id: r.external_id for r in rows}
+        return {**known, **{r.internal_id: r.external_id for r in rows}}
 
 
 # ---------------------------------------------------------------------------
@@ -2224,7 +2365,7 @@ def upsert_product_profile(
         obj.updated_at = utcnow()
 
         session.commit()
-    hot_cache.drop("products", client_id, product_type)
+    catalog_written(client_id, product_type)
     return created
 
 
@@ -2235,7 +2376,7 @@ def delete_product_profile(product_type: str, work_id: int, client_id: int = DEM
             return False
         session.delete(obj)
         session.commit()
-    hot_cache.drop("products", client_id, product_type)
+    catalog_written(client_id, product_type)
     return True
 
 
@@ -2246,12 +2387,8 @@ def fetch_item_properties(client_id: int, product_type: str, work_ids: list[int]
     wanted = list({int(w) for w in work_ids})
     if not wanted:
         return {}
-    with SessionLocal() as session:
-        rows = session.query(ProductModel.work_id, ProductModel.properties).filter(
-            ProductModel.client_id == client_id, ProductModel.product_type == product_type,
-            ProductModel.work_id.in_(wanted),
-        ).all()
-        return {r.work_id: r.properties for r in rows}
+    stored = _catalog_index(client_id, product_type).properties
+    return {w: copy.deepcopy(stored[w]) for w in wanted if w in stored}
 
 
 _PRODUCT_RECORD_COLUMNS = (
@@ -2320,7 +2457,7 @@ def delete_catalog(client_id: int, product_type: str) -> int:
         removed = session.query(ProductModel).filter_by(client_id=client_id, product_type=product_type).delete(synchronize_session=False)
         session.query(IdMapModel).filter_by(client_id=client_id, product_type=product_type, kind=KIND_ITEM).delete(synchronize_session=False)
         session.commit()
-    hot_cache.drop("products", client_id, product_type)
+    catalog_written(client_id, product_type)
     hot_cache.drop("popularity", client_id, product_type)
     return removed
 
@@ -2364,7 +2501,7 @@ def get_catalog_similarity(client_id: int, name: str) -> dict[str, float]:
         with SessionLocal() as session:
             row = session.query(CatalogModel.similarity).filter_by(client_id=client_id, name=name).first()
             return dict(row[0]) if row and row[0] else {}
-    return hot_cache.get_or_load(("products", client_id, name, "similarity"), load)
+    return catalog_cached(client_id, name, ("similarity",), load)
 
 
 def save_catalog_similarity(client_id: int, name: str, weights: dict[str, float]) -> None:
@@ -2376,7 +2513,7 @@ def save_catalog_similarity(client_id: int, name: str, weights: dict[str, float]
             .on_conflict_do_update(index_elements=["client_id", "name"], set_={"similarity": value})
         )
         session.commit()
-    hot_cache.drop("products", client_id, name)
+    catalog_written(client_id, name)
 
 
 def fetch_catalog_attributes(client_id: int, product_type: str, names: Optional[list[str]] = None) -> tuple[list[int], list[dict]]:
@@ -2414,7 +2551,7 @@ def erase_catalog_data(client_id: int, product_type: str) -> dict[str, int]:
         }
         session.query(IdMapModel).filter_by(**scope).delete(synchronize_session=False)
         session.commit()
-    hot_cache.drop("products", client_id, product_type)
+    catalog_written(client_id, product_type)
     hot_cache.drop("popularity", client_id, product_type)
     return counts
 
@@ -2756,27 +2893,25 @@ def update_product_embedding(client_id: int, product_type: str, work_id: int, em
             client_id=client_id, product_type=product_type, work_id=work_id,
         ).update({"embedding": embedding, "embedding_model": EMBEDDING_MODEL})
         session.commit()
-    hot_cache.drop("products", client_id, product_type)
+    catalog_written(client_id, product_type)
 
 
 def find_similar_by_embedding(client_id: int, product_type: str, work_id: int, count: int = 4) -> list[dict]:
     """Nearest neighbors by cosine distance in embedding space (pgvector `<=>` operator),
     scoped to this client's own catalog - exact search at this catalog size, an ANN
     index (HNSW) can be added later without changing this query if a catalog grows large
-    enough to need it."""
+    enough to need it. One query: the item's own vector (4.5 KB) stays in the database."""
+    source = aliased(ProductModel)
     with SessionLocal() as session:
-        source = session.query(ProductModel).filter_by(
-            client_id=client_id, product_type=product_type, work_id=work_id,
-        ).first()
-        if source is None or source.embedding is None:
-            return []
-
         rows = (
             session.query(
                 ProductModel.work_id,
                 ProductModel.embedding.cosine_distance(source.embedding).label("distance"),
             )
+            .join(source, (source.client_id == ProductModel.client_id) & (source.product_type == ProductModel.product_type))
             .filter(
+                source.work_id == work_id,
+                source.embedding.isnot(None),
                 ProductModel.client_id == client_id,
                 ProductModel.product_type == product_type,
                 ProductModel.work_id != work_id,
@@ -2966,6 +3101,7 @@ def delete_workspace_key(client_id: int, kind: str, key_id: str) -> bool:
             else:
                 client.secret_key_hash, client.secret_key_hint = None, None
             session.commit()
+            api_keys_changed()
             return True
         model = PublicKeyModel if kind == "public" else SecretKeyModel
         row_id = _row_id(key_id)
@@ -2973,6 +3109,7 @@ def delete_workspace_key(client_id: int, kind: str, key_id: str) -> bool:
             return False
         result = session.query(model).filter_by(client_id=client_id, id=row_id, revoked_at=None).update({"revoked_at": utcnow()})
         session.commit()
+        api_keys_changed()
         return result > 0
 
 
@@ -3022,6 +3159,7 @@ def revoke_site_public_key(client_id: int, key_id: int) -> bool:
             .update({"revoked_at": utcnow()})
         )
         session.commit()
+        api_keys_changed()
         return result > 0
 
 
@@ -3676,6 +3814,7 @@ def create_placement(client_id: int, slug: str, **fields: Any) -> dict:
         row = PlacementModel(client_id=client_id, slug=slug, **fields)
         session.add(row)
         session.commit()
+        hot_cache.drop("placement", client_id, slug)
         return _placement_row_to_dict(row)
 
 
@@ -3686,6 +3825,11 @@ def list_placements(client_id: int) -> list[dict]:
 
 
 def get_placement(client_id: int, slug: str) -> Optional[dict]:
+    """Read on every recommendation call: kept a minute, dropped by the writes below."""
+    return hot_cache.get_or_load(("placement", client_id, slug), lambda: _load_placement(client_id, slug))
+
+
+def _load_placement(client_id: int, slug: str) -> Optional[dict]:
     with SessionLocal() as session:
         row = session.get(PlacementModel, {"client_id": client_id, "slug": slug})
         return _placement_row_to_dict(row) if row else None
@@ -3703,6 +3847,7 @@ def update_placement(client_id: int, slug: str, **fields: Any) -> Optional[dict]
         row.version += 1
         row.updated_at = utcnow()
         session.commit()
+        hot_cache.drop("placement", client_id, slug)
         return _placement_row_to_dict(row)
 
 
@@ -3713,6 +3858,7 @@ def delete_placement(client_id: int, slug: str) -> bool:
             return False
         session.delete(row)
         session.commit()
+        hot_cache.drop("placement", client_id, slug)
         return True
 
 

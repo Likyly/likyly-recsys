@@ -10,10 +10,9 @@ import time
 
 from sqlalchemy import func
 
-import hot_cache
 import modelData
 import rec_cache
-from db import EMBEDDING_MODEL, ProductModel, SessionLocal
+from db import EMBEDDING_MODEL, ProductModel, SessionLocal, catalog_written
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +68,7 @@ def refresh_all(pause_s: float = PAUSE_S) -> int:
         while last is not None:
             last = refresh_batch(client_id, product_type, last)
             time.sleep(pause_s)
-        hot_cache.drop("products", client_id, product_type)
+        catalog_written(client_id, product_type)
         rec_cache.bump_catalog(client_id, product_type)
     if catalogs:
         logger.info("Embeddings recomputed with %s: %d catalog(s)", EMBEDDING_MODEL, len(catalogs))

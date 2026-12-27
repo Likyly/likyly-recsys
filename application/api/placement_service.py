@@ -400,7 +400,7 @@ def run_recommend(client_id: int, slug: str, context, limit: Optional[int]) -> t
         fallback = _fallback_answer(client_id, placement, slug, context_dict, effective_limit)
         if fallback is None and not cacheable:
             # Nothing cheaper yet: compute this spot's shared answer rather than this visitor's
-            # own - kept an hour, it is what the next visitors of this product get while the load lasts.
+            # own - kept, it is what the next visitors of this product get while the load lasts.
             fallback = _compute_shared(client_id, placement, slug, context_dict, effective_limit)
         if fallback is not None:
             result, presented = fallback
@@ -422,7 +422,7 @@ def run_recommend(client_id: int, slug: str, context, limit: Optional[int]) -> t
 
     snapshot = (result, [dict(item) for item in presented])
     if cacheable and result.strategy_used in rec_cache.CACHEABLE_STRATEGIES:
-        rec_cache.put(cache_key, snapshot)
+        rec_cache.put(cache_key, snapshot, ttl=rec_cache.shared_ttl(result.strategy_used))
         rec_cache.put_stale(cache_key, snapshot)
     elif personal:
         rec_cache.put(cache_key, snapshot, ttl=rec_cache.PERSONAL_TTL_SECONDS, local=False)
@@ -444,7 +444,7 @@ def _compute_shared(client_id: int, placement: dict[str, Any], slug: str, contex
     snapshot = (result, [dict(item) for item in presented])
     if result.strategy_used in rec_cache.CACHEABLE_STRATEGIES:
         shared = rec_cache.key(client_id, {**placement, "slug": slug}, context_dict, limit)
-        rec_cache.put(shared, snapshot)
+        rec_cache.put(shared, snapshot, ttl=rec_cache.shared_ttl(result.strategy_used))
         rec_cache.put_stale(shared, snapshot)
     return snapshot
 
