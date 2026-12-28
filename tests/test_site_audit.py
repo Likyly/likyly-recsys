@@ -1021,7 +1021,7 @@ def test_pasted_source_code_is_audited(http, audits):
 
 
 def test_pages_sent_are_kept_briefly_and_within_a_memory_budget(monkeypatch):
-    store = site_audits.PageStore()
+    store = audit_jobs.PageStore()
     monkeypatch.setattr(store, "MAX_TOTAL_CHARS", 100)
     first = store.put("https://a.example/", "x" * 60)
     assert first and store.put("https://a.example/", "x" * 60) is None  # over budget

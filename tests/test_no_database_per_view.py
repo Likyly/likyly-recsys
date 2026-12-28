@@ -2,6 +2,7 @@
 database is remote and its outgoing traffic is metered - reading the catalog again every minute
 used up Supabase's quota in December 2026. These tests count the SQL statements of a call."""
 import contextlib
+import time
 
 import fakeredis
 import numpy as np
@@ -10,6 +11,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 from sqlalchemy import event
 
+import app as app_module
 import db
 import hot_cache
 import modelData
@@ -29,6 +31,8 @@ def redis_store(monkeypatch):
     rec_cache.clear()
     monkeypatch.setattr(db, "USAGE_FLUSH_SECONDS", 10**9)
     monkeypatch.setattr(rec_log_queue, "ENABLED", True)
+    # Read once a minute whatever happens: not in the middle of a count.
+    monkeypatch.setattr(app_module, "_read_only_users", (time.monotonic(), frozenset()))
     yield store
     shared_store.use(None)
     db._usage_pending.clear()

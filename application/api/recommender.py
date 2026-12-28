@@ -30,14 +30,14 @@ import pandas as pd  # noqa: E402
 
 from exploreData import get_data, get_data_similarities, get_data_users_purchases, stopwords_terms  # noqa: E402
 from modelData import (  # noqa: E402
-    SEMANTIC_BLEND_WEIGHT, _model_path, build_user_item_matrix, compute_popularity_scores,
-    text_similarity, load_model, predict_items_from_user_api,
+    SEMANTIC_BLEND_WEIGHT, build_user_item_matrix, compute_popularity_scores,
+    text_similarity, load_model, model_available, predict_items_from_user_api,
 )
 from attribute_similarity import AttributeIndex, BlendedSimilarity  # noqa: E402
 from db import (  # noqa: E402
     PLAN_PRO, PLAN_PRO_MAX, PLAN_UNLIMITED, catalog_cached, fetch_catalog_attributes, get_catalog_similarity, get_client_plan,
     KIND_ITEM, KIND_USER, PURCHASE, co_purchased_work_ids, co_purchased_with_any, count_user_signal_interactions, fetch_item_properties,
-    find_similar_by_embedding, get_active_model_version, get_dominant_event_type,
+    find_similar_by_embedding, get_dominant_event_type,
     get_recent_viewed_work_ids, get_recent_viewed_work_ids_for_session, resolve_external_ids,
     resolve_internal_ids,
 )
@@ -452,14 +452,6 @@ def rec_session(client_id: int, product_type: str, viewed_ids: list, count: int)
 
     final_df = diversify_by_genre(pd.DataFrame(pool_rows), viewed_genres, count, genre_first=True)
     return _records(final_df)
-
-
-def model_available(client_id: int, product_type: str) -> bool:
-    """Is there a trained collaborative model on disk to serve from? Mirrors load_model's
-    lookup: the active tracked version, else the legacy fixed path."""
-    active = get_active_model_version(client_id, product_type)
-    path = active["file_path"] if active is not None else _model_path(product_type, client_id)
-    return os.path.exists(path)
 
 
 # ---------------------------------------------------------------------------

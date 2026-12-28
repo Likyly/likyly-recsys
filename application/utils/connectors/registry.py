@@ -8,6 +8,8 @@ across the codebase.
 from dataclasses import dataclass
 from typing import Optional, Type
 
+import shared_files
+
 from .base import Connector
 from .csv_file import CsvUploadConnector, RemoteFileConnector, RemoteJsonConnector, uploaded_file_path
 from .magento import MagentoConnector
@@ -109,4 +111,6 @@ def build_connector(type_: str, config: dict, credentials: dict, *, client_id: O
         config.pop("file_path", None)
         if uploaded and client_id is not None and data_source_id is not None:
             config["file_path"] = uploaded_file_path(client_id, data_source_id)
+            # Another process of the API may have received it, or a newer one.
+            shared_files.refresh(shared_files.UPLOAD, data_source_id, config["file_path"])
     return get_source_type(type_).connector_class(config, credentials)

@@ -152,6 +152,9 @@ import scoped_auth
 import user_tokens
 import placement_service
 import retention
+import hot_cache
+import shared_files
+import shared_jobs
 import demo_showroom
 import embedding_refresh
 import db
@@ -614,13 +617,12 @@ def to_records_or_404(data, not_found_status=404):
         raise HTTPException(status_code=not_found_status, detail=data["Error"].iloc[0])
     return json.loads(data.to_json(orient="records", date_format="iso"))
 
-# In-memory store for background training jobs. Fine for this single-process demo API;
-# would need a shared store (DB/Redis) behind multiple workers or processes.
-GENERATE_MODEL_JOBS: dict[str, dict] = {}
+# The training jobs, whichever process of the API runs them (shared_jobs.py).
+GENERATE_MODEL_JOBS = shared_jobs.Jobs("job:training")
 
 
 def run_generate_model_job(job_id: str, client_id: int, product_type: str, triggered_by: str = MANUAL):
-    GENERATE_MODEL_JOBS[job_id]["status"] = "running"
+    GENERATE_MODEL_JOBS.update(job_id, status="running")
     try:
         result = train_and_maybe_promote_model(product_type, client_id=client_id, triggered_by=triggered_by)
 
@@ -637,7 +639,8 @@ def run_generate_model_job(job_id: str, client_id: int, product_type: str, trigg
                 f"previous active version scored {result['previous_precision_at_k']:.4f}, kept in production"
             )
 
-        GENERATE_MODEL_JOBS[job_id].update(
+        GENERATE_MODEL_JOBS.update(
+            job_id,
             status="completed",
             detail=detail,
             version_id=result["version_id"],
@@ -652,7 +655,7 @@ def run_generate_model_job(job_id: str, client_id: int, product_type: str, trigg
         # The raw exception text (file paths, SQL, library internals) stays in the logs /
         # Sentry; the job status the customer polls only gets a generic reason.
         log_event("training_failed", level=logging.ERROR, job_id=job_id, client_id=client_id, error_type=type(error).__name__)
-        GENERATE_MODEL_JOBS[job_id].update(status="failed", detail=f"Training failed ({type(error).__name__}) - contact support with this job_id")
+        GENERATE_MODEL_JOBS.update(job_id, status="failed", detail=f"Training failed ({type(error).__name__}) - contact support with this job_id")
 
 
 # Automatic retraining, triggered by accumulated interaction volume rather than a blind
@@ -664,20 +667,19 @@ def run_generate_model_job(job_id: str, client_id: int, product_type: str, trigg
 # background retrain, gated through the same promotion logic as a manual /generateModel
 # call - a bad automatic retrain still can't degrade production.
 AUTO_RETRAIN_INTERACTION_THRESHOLD = 50
-_auto_retrain_in_progress: set[tuple[int, str]] = set()
+_trainings = shared_jobs.Turns("turn:training")  # one at a time per (client_id, product_type)
 
 # Most recent auto-retrain skipped for hitting the plan's daily quota, per
-# (client_id, product_type) - in-memory only (fine for this single-process demo API, same
-# tradeoff as GENERATE_MODEL_JOBS below). Lets the client dashboard show *why* the model
-# didn't update today, instead of silently doing nothing.
-_auto_retrain_skips: dict[tuple[int, str], dict] = {}
+# (client_id, product_type). Lets the client dashboard show *why* the model didn't update
+# today, instead of silently doing nothing.
+_auto_retrain_skips = shared_jobs.Notes("note:retrain-skipped")
 
 
 def run_auto_retrain_job(job_id: str, client_id: int, product_type: str, key: tuple[int, str]):
     try:
         run_generate_model_job(job_id, client_id, product_type, triggered_by=AUTO)
     finally:
-        _auto_retrain_in_progress.discard(key)
+        _trainings.release(key)
 
 
 # Views are frequent, and counting them reads the database: once a minute per catalog.
@@ -699,7 +701,7 @@ def _after_recorded(outcome, client_id: int, product_type: str, background_tasks
 
 def maybe_trigger_auto_retrain(client_id: int, product_type: str, background_tasks: BackgroundTasks) -> None:
     key = (client_id, product_type)
-    if key in _auto_retrain_in_progress:
+    if _trainings.taken(key):
         return  # a retrain for this pair is already running - don't pile on
 
     # Counted from the last training run, promoted or not: from the active version, a turned
@@ -725,8 +727,14 @@ def maybe_trigger_auto_retrain(client_id: int, product_type: str, background_tas
         }
         return
 
+    if not _trainings.claim(key):
+        return
+    # Another process may have trained this catalog since we counted.
+    now_latest = get_latest_model_version(client_id, product_type)
+    if (now_latest or {}).get("id") != (latest or {}).get("id"):
+        _trainings.release(key)
+        return
     _auto_retrain_skips.pop(key, None)
-    _auto_retrain_in_progress.add(key)
     job_id = str(uuid.uuid4())
     GENERATE_MODEL_JOBS[job_id] = {
         "job_id": job_id, "client_id": client_id, "status": "queued", "data_product_type": product_type,
@@ -2148,20 +2156,19 @@ async def admin_train_client_model(
     if count_interactions_since(client_id, data_product_type, None) == 0:
         raise HTTPException(status_code=409, detail="Nothing to learn from yet: no interaction from an identified visitor in this catalog.")
     key = (client_id, data_product_type)
-    if key in _auto_retrain_in_progress:
+    if not _trainings.claim(key):  # no automatic run on top of this one
         raise HTTPException(status_code=409, detail="A training run is already in progress for this catalog.")
     job_id = str(uuid.uuid4())
     GENERATE_MODEL_JOBS[job_id] = {
         "job_id": job_id, "client_id": client_id, "status": "queued", "data_product_type": data_product_type,
         "detail": "Started from the back office", "version_id": None, "precision_at_k": None, "promoted": None,
     }
-    _auto_retrain_in_progress.add(key)  # no automatic run on top of this one
 
     def run(job_id=job_id):
         try:
             run_generate_model_job(job_id, client_id, data_product_type, ADMIN)
         finally:
-            _auto_retrain_in_progress.discard(key)
+            _trainings.release(key)
 
     background_tasks.add_task(run)
     return GENERATE_MODEL_JOBS[job_id]
@@ -3885,4 +3892,8 @@ if __name__ == "__main__":
     audit_followup.start_hourly_followups()
     # The products whose embedding comes from an earlier model get a new one (embedding_refresh.py).
     embedding_refresh.start()
+    # With several servers: what another one changes is dropped here (hot_cache.py), and each finds
+    # the models the others trained (shared_files.py).
+    hot_cache.listen()
+    shared_files.start()
     uvicorn.run(app, host='0.0.0.0', port=6061)

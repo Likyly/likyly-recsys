@@ -17,8 +17,10 @@ if _utils_dir not in sys.path:
     sys.path.insert(0, _utils_dir)
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 import data_source_service as service  # noqa: E402
+import shared_files  # noqa: E402
 from schemas import (  # noqa: E402
     CatalogStats, ConnectionTestRequest, ConnectionTestResultOut, DataSource, DataSourceCreate, DataSourceCreated,
     DataSourceUpdate, ErrorResponse, FieldMappingDryRunOut, FieldMappingIn, Message,
@@ -188,6 +190,7 @@ async def upload_data_source_file(data_source_id: int, file: UploadFile = File(.
     contents = await file.read()
     with open(file_path, "wb") as handle:
         handle.write(contents)
+    await run_in_threadpool(shared_files.share, shared_files.UPLOAD, data_source_id, client_id, file_path)
     return service.set_uploaded_file(client_id, data_source_id)
 
 

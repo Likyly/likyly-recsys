@@ -12,13 +12,14 @@ from sqlalchemy import func
 
 import modelData
 import rec_cache
-from db import EMBEDDING_MODEL, ProductModel, SessionLocal, catalog_written
+from db import EMBEDDING_MODEL, ProductModel, SessionLocal, catalog_written, one_process_at_a_time
 
 logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 16
 # Between two batches: the API answers from the same process, on two small CPUs.
 PAUSE_S = 0.5
+_LOCK_KEY = 7_270_150_092
 
 
 def _stale():
@@ -78,7 +79,9 @@ def refresh_all(pause_s: float = PAUSE_S) -> int:
 def start() -> threading.Thread:
     def work() -> None:
         try:
-            refresh_all()
+            with one_process_at_a_time(_LOCK_KEY) as ours:
+                if ours:
+                    refresh_all()
         except Exception:
             logger.exception("Embeddings not all recomputed - the next start goes on")
 

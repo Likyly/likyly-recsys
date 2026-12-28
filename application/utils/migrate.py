@@ -26,7 +26,7 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 # Arbitrary constant: serializes concurrent boots (several workers / a rolling restart)
 # so two processes never apply the same migration at once.
-_MIGRATION_LOCK_KEY = 7_270_150_001
+MIGRATION_LOCK_KEY = 7_270_150_001
 
 
 def pending_migrations(applied: set[str]) -> list[Path]:
@@ -37,7 +37,7 @@ def run_migrations(engine) -> list[str]:
     """Applies every pending migration; returns the versions applied by this call."""
     newly_applied: list[str] = []
     with engine.begin() as conn:
-        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _MIGRATION_LOCK_KEY})
+        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK_KEY})
         conn.execute(text(
             "CREATE TABLE IF NOT EXISTS schema_migrations ("
             "version VARCHAR PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
@@ -65,7 +65,7 @@ def lock_public_tables(engine) -> list[str]:
     The grants go too: TRUNCATE ignores row level security. Run at every boot and not as a
     numbered migration, so that a table create_all adds later is closed from its first start."""
     with engine.begin() as conn:
-        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _MIGRATION_LOCK_KEY})
+        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK_KEY})
         # Rather fail than queue behind a long query with every other query waiting behind us.
         conn.execute(text("SET LOCAL lock_timeout = '10s'"))
         owned = conn.execute(text(

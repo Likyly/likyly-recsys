@@ -12,13 +12,16 @@ What lives there (prefix `likyly:`):
 - cat:*    a copy of each catalog (catalog_copy.py), a week: a process that starts reads the
            differences from PostgreSQL, not every catalog;
 - evt:*    the event_ids of the last hour's views and clicks (event_queue.py);
+- job:*, turn:*, note:*  the trainings: their status, the catalogs being trained, what was put off
+           (shared_jobs.py);
+- audit:*  the site audits being followed, and the pages sent for one (audit_jobs.py);
 - q:rec, q:evt  the recommendation traces and the events waiting to be written to PostgreSQL
            (write_queue.py).
 
 Redis is a help, never a requirement: without REDIS_URL, or while Redis does not answer, every
 caller falls back to what it did before Redis (in-process caches, direct writes). A failed call
 pauses Redis for PAUSE_SECONDS so a dead Redis costs one short timeout, not one per request.
-Cache keys all carry a TTL and the queues none: with `maxmemory-policy volatile-lru` Redis evicts
+Every key carries a TTL but the queues: with `maxmemory-policy volatile-lru` Redis evicts
 old answers when full, never a row waiting to be written.
 """
 from __future__ import annotations
@@ -77,6 +80,11 @@ def client() -> Any:
 
 def enabled() -> bool:
     return client() is not None
+
+
+def configured() -> bool:
+    """There is a Redis, answering or not: other processes of the API may be at work."""
+    return _injected is not None or bool(redis is not None and os.environ.get("REDIS_URL", "").strip())
 
 
 def failed(error: Exception) -> None:

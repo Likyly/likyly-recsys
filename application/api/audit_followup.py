@@ -196,6 +196,8 @@ def process(row: dict[str, Any], settings: Optional[dict]) -> str:
     if settings is None or not settings.get("sender"):
         log_event("site_audit_followup_skipped", reason="smtp_not_configured")
         return "waiting"  # left due: sent once SMTP is configured
+    if not db.claim_site_audit_followup(row["token"]):
+        return "taken"  # by another process
     try:
         deliver(build_followup(row, state, settings["sender"]), settings)
     except Exception as error:  # noqa: BLE001 - one failure must not stop the others
@@ -207,15 +209,18 @@ def process(row: dict[str, Any], settings: Optional[dict]) -> str:
     return "sent"
 
 
-_lock = threading.Lock()
+_LOCK_KEY = 7_270_150_094
+_INTERRUPTED_AFTER = timedelta(hours=1)
 
 
 def run_due() -> dict[str, int]:
-    """Every audit due for its follow-up now: counts by outcome. One run at a time."""
-    if not _lock.acquire(blocking=False):
-        return {}
-    try:
+    """Every audit due for its follow-up now: counts by outcome. One run at a time, whatever the
+    number of processes."""
+    with db.one_process_at_a_time(_LOCK_KEY) as ours:
+        if not ours:
+            return {}
         now = db.utcnow()
+        db.close_interrupted_site_audit_followups(before=now - _INTERRUPTED_AFTER)
         settings = smtp_settings()
         counts: dict[str, int] = {}
         after = now - MAX_AGE
@@ -225,8 +230,6 @@ def run_due() -> dict[str, int]:
             status = process(row, settings)
             counts[status] = counts.get(status, 0) + 1
         return counts
-    finally:
-        _lock.release()
 
 
 def _hourly_loop(stop: threading.Event) -> None:

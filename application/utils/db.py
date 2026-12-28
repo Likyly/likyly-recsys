@@ -19,8 +19,9 @@ import secrets
 import threading
 import time
 import zlib
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 import pandas as pd
 from dotenv import load_dotenv
@@ -40,6 +41,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     case,
     cast,
@@ -82,6 +84,24 @@ if not DATABASE_URL:
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine)
+
+
+@contextmanager
+def one_process_at_a_time(key: int) -> Iterator[bool]:
+    """For the work the API does on its own (follow-up e-mails, the demo's traffic...), when several
+    processes run it: yields False when another one is at it. `key`: a number of the caller's own.
+    PostgreSQL gives the turn back by itself if this process stops."""
+    conn = engine.connect()
+    try:
+        yield bool(conn.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": key}).scalar())
+    finally:
+        try:
+            conn.rollback()
+        except SQLAlchemyError:
+            logger.warning("The connection holding turn %s was lost", key)
+        conn.close()
+
+
 Base = declarative_base()
 
 PURCHASE = "purchase"
@@ -537,6 +557,21 @@ class InteractionModel(Base):
     )
 
 
+class StoredFileModel(Base):
+    """A file one process of the API wrote and the others need (shared_files.py): `kind` "model"
+    (ref_id: the model version) or "upload" (ref_id: the data source)."""
+    __tablename__ = "stored_files"
+
+    kind = Column(String(20), primary_key=True)
+    ref_id = Column(Integer, primary_key=True, autoincrement=False)
+    client_id = Column(Integer, ForeignKey("clients.id"), nullable=False)
+    digest = Column(String(64), nullable=False)
+    content = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (Index("ix_stored_files_client", "client_id"),)
+
+
 class ModelVersionModel(Base):
     """One row per trained ALS model artifact, scoped by (client_id, product_type) - the
     same partition key used everywhere else. `is_active` marks which version is actually
@@ -736,7 +771,8 @@ class SiteAuditModel(Base):
     run_by_email = Column(String, nullable=True)
     run_by_admin = Column(Boolean, nullable=False, default=False, server_default="false")
     # The follow-up email 48 hours after the full report (application/api/audit_followup.py):
-    # "sent" | "skipped_catalog" (the address already has a catalog on LIKYLY) | "skipped" | "failed".
+    # "sent" | "skipped_catalog" (the address already has a catalog on LIKYLY) | "skipped" | "failed",
+    # and "sending" for the seconds it takes.
     followup_status = Column(String, nullable=True)
     followup_at = Column(DateTime(timezone=True), nullable=True)
     followup_error = Column(String, nullable=True)
@@ -1000,7 +1036,11 @@ class PlacementModel(Base):
 
 
 def init_db():
-    Base.metadata.create_all(engine)
+    from migrate import MIGRATION_LOCK_KEY
+    with engine.begin() as conn:
+        # Two servers starting together: the second one finds the tables made.
+        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK_KEY})
+        Base.metadata.create_all(conn)
     # create_all only creates missing tables - it never alters an existing one, so columns,
     # indexes and backfills added since a database was first created come from the SQL
     # migrations (idempotent, additive, recorded in schema_migrations).
@@ -1043,6 +1083,8 @@ def ensure_client_id(client_id: int, name: str, plan: str = PLAN_UNLIMITED) -> N
     printed and wired into the demo frontend. Defaults to the unlimited plan since this
     is meant for the demo/showcase client."""
     with SessionLocal() as session:
+        # Until this one commits, another server starting at the same moment waits here.
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": 7_270_150_095})
         existing = session.get(ClientModel, client_id)
         if existing is not None:
             return
@@ -1757,6 +1799,7 @@ def delete_client(client_id: int) -> bool:
         session.query(InteractionModel).filter_by(client_id=client_id).delete()
         session.query(ProductModel).filter_by(client_id=client_id).delete()
         session.query(UserModel).filter_by(client_id=client_id).delete()
+        session.query(StoredFileModel).filter_by(client_id=client_id).delete()
         session.query(ModelVersionModel).filter_by(client_id=client_id).delete()
         session.query(ClientEventTypeModel).filter_by(client_id=client_id).delete()
         session.query(IdMapModel).filter_by(client_id=client_id).delete()
@@ -3468,10 +3511,31 @@ def due_site_audit_followups(before: datetime, after: datetime) -> list[dict]:
 
 
 def site_audit_followup_sent_to(email: str) -> bool:
-    """Whether this address already got a follow-up, from any audit: one per address, ever."""
+    """Whether this address already got a follow-up (or is getting one), from any audit: one per
+    address, ever."""
     with SessionLocal() as session:
         return session.query(SiteAuditModel).filter(func.lower(SiteAuditModel.email) == email.strip().lower(),
-                                                    SiteAuditModel.followup_status == "sent").count() > 0
+                                                    SiteAuditModel.followup_status.in_(("sent", "sending"))).count() > 0
+
+
+def claim_site_audit_followup(token: str) -> bool:
+    """True for the one caller that may send this audit's follow-up. "sending" until its outcome is
+    marked: whatever happens meanwhile, nobody else sends it."""
+    with SessionLocal() as session:
+        claimed = session.query(SiteAuditModel).filter(SiteAuditModel.token == token, SiteAuditModel.followup_status.is_(None)).update(
+            {"followup_status": "sending", "followup_at": utcnow()}, synchronize_session=False)
+        session.commit()
+        return claimed == 1
+
+
+def close_interrupted_site_audit_followups(before: datetime) -> int:
+    """The API stopped between sending a follow-up and noting it: it may have left, so it is not
+    sent again."""
+    with SessionLocal() as session:
+        closed = session.query(SiteAuditModel).filter(SiteAuditModel.followup_status == "sending", SiteAuditModel.followup_at < before).update(
+            {"followup_status": "failed", "followup_error": "interrupted while sending: not sent again"}, synchronize_session=False)
+        session.commit()
+        return closed
 
 
 def mark_site_audit_followup(token: str, status: str, error: Optional[str] = None) -> None:
@@ -3567,6 +3631,7 @@ def delete_data_source(client_id: int, data_source_id: int) -> bool:
         run_ids = [r.id for r in session.query(DataSourceSyncRunModel.id).filter_by(data_source_id=row.id).all()]
         session.query(DataSourceItemModel).filter_by(data_source_id=row.id).delete()
         session.query(DataSourceSyncChangeModel).filter_by(data_source_id=row.id).delete()
+        session.query(StoredFileModel).filter_by(kind="upload", ref_id=row.id).delete()
         if run_ids:
             session.query(DataSourceSyncRunModel).filter(DataSourceSyncRunModel.id.in_(run_ids)).delete(synchronize_session=False)
         session.delete(row)

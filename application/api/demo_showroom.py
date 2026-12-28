@@ -68,6 +68,7 @@ HISTORY_DAYS = 90
 KEEP_DAYS = 100  # demo rows older than this are deleted
 IMAGE_BASE = "https://www.likyly.com/demo-data/running"
 _LOCK_KEY = 7_270_150_090  # one refresh at a time, across processes
+_TRAIN_LOCK_KEY = 7_270_150_093
 # What the showroom held before the real store: two made-up catalogs and four blocks of its own.
 _OLD_CATALOGS = ("running", "shorts")
 _OLD_PLACEMENTS = ("pdp-vous-aimerez-aussi", "panier-complementaire", "accueil-pour-vous", "apres-achat")
@@ -649,7 +650,9 @@ def _hourly_loop() -> None:
         try:
             client_id = showroom_client_id()
             if client_id is not None and refresh(client_id) is not None:
-                retrain_if_due(client_id)
+                with db.one_process_at_a_time(_TRAIN_LOCK_KEY) as ours:
+                    if ours:
+                        retrain_if_due(client_id)
         except Exception:  # never let the thread die: the next run tries again
             logger.exception("demo showroom refresh failed")
         time.sleep(_EVERY_SECONDS)

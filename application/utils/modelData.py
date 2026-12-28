@@ -29,6 +29,7 @@ from db import (
     get_client_self_by_id, count_products_in_catalog,
 )
 import hot_cache
+import shared_files
 
 import mlflow
 import mlflow.data
@@ -215,6 +216,20 @@ def _versioned_model_path(data_work_type, client_id, version_id):
     return os.path.abspath(os.path.join(current_dir, relative_path_model))
 
 
+def _model_file_here(active, path):
+    """Is the model on this server's disk - brought from the shared copy when another server trained it."""
+    if active is None:
+        return os.path.exists(path)
+    return shared_files.available(shared_files.MODEL, active["id"], path)
+
+
+def model_available(client_id, product_type):
+    """Is there a trained collaborative model to serve from? Mirrors load_model's lookup: the
+    active tracked version, else the legacy fixed path."""
+    active = get_active_model_version(client_id, product_type)
+    return _model_file_here(active, active["file_path"] if active is not None else _model_path(product_type, client_id))
+
+
 def load_model(data_work_type, client_id=DEMO_CLIENT_ID):
 
     active = get_active_model_version(client_id, data_work_type)
@@ -225,7 +240,7 @@ def load_model(data_work_type, client_id=DEMO_CLIENT_ID):
         # was introduced, so this change doesn't break anything already being served.
         absolute_path_model = _model_path(data_work_type, client_id)
 
-    if not os.path.exists(absolute_path_model):
+    if not _model_file_here(active, absolute_path_model):
         raise FileNotFoundError(f"No trained model found for '{data_work_type}' at {absolute_path_model}")
 
     return AlternatingLeastSquares.load(absolute_path_model)
@@ -390,7 +405,10 @@ def train_and_maybe_promote_model(
     dvc_push(file_path)
 
     if is_improvement:
+        # The other servers get it before it becomes the one to serve.
+        shared_files.share(shared_files.MODEL, version_id, client_id, file_path)
         promote_model_version(version_id, client_id, product_type)
+        shared_files.prune_models(client_id, product_type)
 
     _log_training_run_to_mlflow(
         client_id=client_id, product_type=product_type, version_id=version_id, file_path=file_path,

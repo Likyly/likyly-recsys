@@ -37,7 +37,6 @@ import hashlib
 import html
 import os
 import re
-import secrets
 import sys
 import time
 from datetime import timedelta
@@ -131,38 +130,7 @@ class AuditCreate(BaseModel):
         return self
 
 
-class PageStore:
-    """Pages the visitor's browser sent through the bookmarklet, kept in memory until the audit page
-    picks them up (once), for PAGE_TTL_SECONDS at most and MAX_TOTAL_CHARS in all. Never stored."""
-
-    PAGE_TTL_SECONDS = 15 * 60
-    MAX_TOTAL_CHARS = 40 * 1024 * 1024
-
-    def __init__(self):
-        self.pages: dict[str, tuple[float, str, str]] = {}
-
-    def _expire(self) -> None:
-        now = time.monotonic()
-        self.pages = {k: v for k, v in self.pages.items() if now - v[0] < self.PAGE_TTL_SECONDS}
-
-    def put(self, url: str, html_text: str) -> Optional[str]:
-        self._expire()
-        if sum(len(v[2]) for v in self.pages.values()) + len(html_text) > self.MAX_TOTAL_CHARS:
-            return None
-        page_id = secrets.token_urlsafe(16)
-        self.pages[page_id] = (time.monotonic(), url, html_text)
-        return page_id
-
-    def take(self, page_id: str) -> Optional[tuple[str, str]]:
-        self._expire()
-        entry = self.pages.pop(page_id, None)
-        return (entry[1], entry[2]) if entry else None
-
-    def reset(self) -> None:
-        self.pages.clear()
-
-
-sent_pages = PageStore()
+sent_pages = audit_jobs.PageStore()
 
 
 class AuditEmail(BaseModel):
@@ -204,7 +172,7 @@ async def verify_captcha(token: Optional[str], request: Request) -> None:
 
 
 class HourlyLimiter:
-    """Per-visitor counts over the last hour, in memory: enough for one API container (a restart
+    """Per-visitor counts over the last hour, in memory: each API process has its own (a restart
     only forgives the current hour). Used for report reads, which leave no row to count."""
 
     def __init__(self, limit: int):
@@ -401,7 +369,7 @@ async def create_audit(payload: AuditCreate, request: Request):
     now = db.utcnow()
     caller = await asyncio.to_thread(signed_in_caller, request)  # may ask Supabase about two-step verification
     admin = bool(caller and caller.get("is_admin"))
-    running = jobs.running_for(visitor)
+    running = await asyncio.to_thread(jobs.running_for, visitor)
     if running >= JOBS_PER_VISITOR and not admin:
         raise HTTPException(status_code=429, detail=pick(request, fr="Un audit est déjà en cours depuis votre connexion : attendez son résultat avant d'en lancer un autre.",
                                                          en="An audit is already running from your connection: wait for its result before starting another one."))
@@ -414,7 +382,7 @@ async def create_audit(payload: AuditCreate, request: Request):
     source = "robot"
     url = payload.url or ""
     if payload.page_id:
-        sent = sent_pages.take(payload.page_id)
+        sent = await asyncio.to_thread(sent_pages.take, payload.page_id)
         if sent is None:
             raise HTTPException(status_code=410, detail=pick(request, fr="Cette page n'est plus disponible : retournez sur votre site et cliquez à nouveau sur le favori LIKYLY.",
                                                              en="This page is no longer available: go back to your site and click the LIKYLY bookmark again."))
@@ -428,7 +396,7 @@ async def create_audit(payload: AuditCreate, request: Request):
         except site_audit.AuditError as error:
             return audit_failed(error)
     job = audit_jobs.AuditJob(visitor)
-    jobs.start(job, lambda: _work(job, url, provided, source, lang, caller))
+    await asyncio.to_thread(jobs.start, job, lambda: _work(job, url, provided, source, lang, caller))
     end = time.monotonic() + SYNC_WAIT_SECONDS
     while not job.finished and time.monotonic() < end:
         await asyncio.sleep(0.05)
@@ -439,11 +407,11 @@ async def create_audit(payload: AuditCreate, request: Request):
 async def follow_audit(job_id: str, request: Request):
     """Where the audit is; its page asks every second or two (a waiting audit whose page stopped
     asking gives its place in front of the browser to the next one)."""
-    job = jobs.get(job_id[:64])
+    job = await asyncio.to_thread(jobs.get, job_id[:64])
     if job is None:
         raise HTTPException(status_code=404, detail=pick(request, fr="Cet audit n'est plus suivi (le service a peut-être redémarré) : relancez-le.",
                                                          en="This audit is no longer followed (the service may have restarted): run it again."))
-    job.seen()
+    await asyncio.to_thread(job.seen)
     return job.public()
 
 
@@ -475,7 +443,7 @@ async def receive_page(request: Request):
         url = site_audit.normalize_input_url(url, allow_private())
     except site_audit.AuditError:
         return RedirectResponse(f"{target}?erreur=adresse", status_code=303)
-    page_id = sent_pages.put(url, page_html)
+    page_id = await asyncio.to_thread(sent_pages.put, url, page_html)
     if page_id is None:
         return RedirectResponse(f"{target}?erreur=occupe", status_code=303)
     log_event("site_audit_page_received", host=site_audit.urlsplit(url).hostname, chars=len(page_html))

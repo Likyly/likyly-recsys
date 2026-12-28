@@ -25,9 +25,9 @@ Catalog items, placements, models and accounts are not visitor data and are not 
 trained model only holds dense vectors, and the next retraining reads what is left.
 
 Every run is recorded in `retention_runs` (the back-office's "Conservation des données" page
-reads it and can start one). The API runs one process (see Dockerfile): a thread checks every
-hour and purges when the last successful run is a day old (start_daily_purge), so restarts
-never purge more than once a day. LIKYLY_RETENTION_PURGE=off stops the daily runs (manual runs
+reads it and can start one). In each process of the API a thread checks every hour and purges
+when the last successful run is a day old (start_daily_purge): neither restarts nor a second
+process purge more than once a day. LIKYLY_RETENTION_PURGE=off stops the daily runs (manual runs
 still work). By hand: `python retention.py [--dry-run]` with DATABASE_URL set.
 """
 import logging
@@ -50,6 +50,7 @@ DAILY, MANUAL = "daily", "manual"
 
 logger = logging.getLogger("likyly.retention")
 _run_lock = threading.Lock()  # one purge at a time in this process
+_START_LOCK_KEY = 7_270_150_091  # two processes never open a run at the same moment
 
 
 class PurgeAlreadyRunning(Exception):
@@ -146,14 +147,17 @@ def _run_row(row) -> dict[str, Any]:
     return dict(row._mapping)
 
 
-def start_run(trigger: str, triggered_by: Optional[str] = None) -> dict[str, Any]:
+def start_run(trigger: str, triggered_by: Optional[str] = None, only_if_due: bool = False) -> dict[str, Any]:
     """Records a run as 'running' and holds the lock; finish it with execute_run. Raises
     PurgeAlreadyRunning if one is under way (in this process, or left 'running' less than an
-    hour ago by another)."""
+    hour ago by another), or - only_if_due - if another process has just done today's."""
     if not _run_lock.acquire(blocking=False):
         raise PurgeAlreadyRunning()
     try:
         with engine.begin() as conn:
+            conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _START_LOCK_KEY})
+            if only_if_due and not _daily_due():
+                raise PurgeAlreadyRunning()
             # A run left 'running' by a process that died is closed, not waited for forever.
             conn.execute(text(
                 "UPDATE retention_runs SET status = 'failed', finished_at = now(), "
@@ -247,9 +251,9 @@ def _daily_loop() -> None:
     while True:
         try:
             if daily_enabled() and _daily_due():
-                run_now(DAILY)
+                execute_run(start_run(DAILY, only_if_due=True)["id"])
         except PurgeAlreadyRunning:
-            pass  # a manual run is under way: it counts as today's
+            pass  # a manual run or another process's is under way: it counts as today's
         except Exception as exc:  # never let the thread die: the next check tries again
             logger.exception("retention purge check failed")
             _report(exc)
