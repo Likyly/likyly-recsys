@@ -1,4 +1,4 @@
-name: Deploy to DigitalOcean
+name: Deploy
 
 on:
   push:
@@ -14,6 +14,11 @@ on:
 # causing a real production outage on 2026-09-02. The tests of a new push no longer wait for
 # the previous run, only its deploy does. GitHub keeps one pending deploy per group: a newer
 # push replaces the one waiting, never the one running.
+#
+# Two application servers behind a load balancer (secrets LIKYLY_APP_1 and LIKYLY_APP_2), one after
+# the other: while one restarts its API, the other answers. The first failure stops everything, so
+# the second server keeps the previous version. Consequence: for a minute both versions run on the
+# same database, so a migration only adds (application/utils/migrate.py).
 
 env:
   IMAGE: ghcr.io/likyly/recsys-api
@@ -119,6 +124,8 @@ jobs:
     concurrency:
       group: deploy-recsys-api
       cancel-in-progress: false
+    env:
+      SERVERS: ${{ secrets.LIKYLY_APP_1 }} ${{ secrets.LIKYLY_APP_2 }}
     permissions:
       contents: read
       packages: write
@@ -164,8 +171,9 @@ jobs:
           # Lives outside ~/app/recsys (no longer rsynced - the image is built in CI
           # now) and is bind-mounted into the container at runtime by docker-compose.yml,
           # not baked into the image - keeps secrets out of the pushed image layers.
-          ssh -o StrictHostKeyChecking=no deployer@${{ secrets.DIGITALOCEAN_HOST }} "mkdir -p ~/app/recsys-env/application/api"
-          ssh -o StrictHostKeyChecking=no deployer@${{ secrets.DIGITALOCEAN_HOST }} 'cat > ~/app/recsys-env/application/api/.env' <<ENV
+          for host in $SERVERS; do
+          ssh -o StrictHostKeyChecking=no "deployer@$host" "mkdir -p ~/app/recsys-env/application/api"
+          ssh -o StrictHostKeyChecking=no "deployer@$host" 'cat > ~/app/recsys-env/application/api/.env' <<ENV
           DATABASE_URL=${{ secrets.DATABASE_URL }}
           SUPABASE_URL=${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY=${{ secrets.SUPABASE_SECRET_KEY }}
@@ -199,11 +207,13 @@ jobs:
           # in-process caches and direct writes as before.
           REDIS_URL=redis://recsys-redis:6379/0
           ENV
+          done
 
-      - name: Pull and restart recsys-api (remote)
+      - name: Pull and restart recsys-api (remote), one server after the other
         if: steps.latest.outputs.deploy == 'true'
         run: |
-          ssh -o StrictHostKeyChecking=no deployer@${{ secrets.DIGITALOCEAN_HOST }} 'bash -se' <<'EOF'
+          for host in $SERVERS; do
+          ssh -o StrictHostKeyChecking=no "deployer@$host" 'bash -se' <<'EOF'
           set -euo pipefail
 
           # ghcr.io/likyly/recsys-api is private - log in with this job's own
@@ -312,10 +322,23 @@ jobs:
           if [ "$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' recsys-api 2>/dev/null)" = "licenses" ]; then
             docker rm -f recsys-api
           fi
+          # The gateway stops first: visitors go to the other server before this API stops, not after
+          # a failed request. It starts again whatever happens: as long as this API does not answer,
+          # the web server keeps to the other one.
+          docker stop -t 30 apisix
+          trap 'docker start apisix >/dev/null' EXIT
           docker compose up -d recsys-redis recsys-api audit-renderer
+          for i in $(seq 1 60); do
+            docker run --rm --network licenses_web curlimages/curl:8.11.1 -fs -m 5 -o /dev/null http://recsys-api:6061/ && break
+            sleep 3
+          done
+          docker start apisix
+          # Its details stay on the server: these logs are public.
+          ~/app/check.sh --live < /dev/null > ~/app/last-check.log 2>&1 || { echo "::error::the check failed, see ~/app/last-check.log on the server"; exit 1; }
           docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}"
 
           # Best effort: another prune already running must not mark a good deploy as failed.
           docker image prune -af || true
           df -h /
           EOF
+          done
