@@ -18780,7 +18780,7 @@
     },
     "/clients/me/plans": {
       "get": {
-        "description": "**Auth:** the session of a user signed in on likyly.com (`Authorization: Bearer ...`), not an API key: these are the console's own calls.\n\nWhat each plan allows, straight from the limits the API enforces - so the\nupgrade page can show what Pro adds without hard-coding numbers that would drift. `null` =\nno cap. The internal `unlimited` plan (demo/pilot accounts) is not offered.",
+        "description": "**Auth:** the session of a user signed in on likyly.com (`Authorization: Bearer ...`), not an API key: these are the console's own calls.\n\nWhat each plan allows, straight from the limits the API enforces - so the\nupgrade page can show what Pro adds without hard-coding numbers that would drift. `null` =\nno cap. The internal `unlimited` plan (demo/pilot accounts) is not offered. Measured as this\nworkspace's channel measures them: orders a month for a shop tied by the app for Shopify,\nproducts everywhere else (db.channel_limits).",
         "operationId": "list_plans",
         "parameters": [
           {

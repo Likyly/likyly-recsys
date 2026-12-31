@@ -104,7 +104,7 @@ from db import (
     list_product_types_for_client, get_client_plan, set_client_plan,
     list_catalog_names, catalog_labels, save_catalog, forget_catalog,
     get_client_event_types, upsert_client_event_type, delete_client_event_type, list_catalogs_for_client,
-    EVENT_TIER_WEIGHTS, MANUAL, AUTO, OFFERED_PLANS, VALID_PLANS, PLAN_FREE, PLAN_PRO, get_plan_limits, plan_limit_message, utcnow,
+    EVENT_TIER_WEIGHTS, MANUAL, AUTO, OFFERED_PLANS, VALID_PLANS, PLAN_FREE, PLAN_PRO, get_plan_limits, channel_limits, is_shopify_client, plan_limit_message, utcnow,
     plan_display_name, UPGRADE_URL,
     KIND_ITEM, KIND_USER, resolve_internal_ids, product_exists,
     get_recent_viewed_work_ids,
@@ -1456,8 +1456,12 @@ async def get_my_usage(supabase_user_id: str = Depends(get_current_supabase_user
 async def list_plans(supabase_user_id: str = Depends(get_current_supabase_user_id), x_workspace_id: WorkspaceIdHeader = None):
     """What each plan allows, straight from the limits the API enforces - so the
     upgrade page can show what Pro adds without hard-coding numbers that would drift. `null` =
-    no cap. The internal `unlimited` plan (demo/pilot accounts) is not offered."""
-    return [{"plan": plan, **get_plan_limits(plan)} for plan in OFFERED_PLANS]
+    no cap. The internal `unlimited` plan (demo/pilot accounts) is not offered. Measured as this
+    workspace's channel measures them: orders a month for a shop tied by the app for Shopify,
+    products everywhere else (db.channel_limits)."""
+    client_id = await _resolve_my_client_id(supabase_user_id, x_workspace_id)
+    shopify = is_shopify_client(client_id)
+    return [{"plan": plan, **channel_limits(get_plan_limits(plan), shopify)} for plan in OFFERED_PLANS]
 
 @app.post(
     "/clients/me/upgrade-request", tags=["selfServiceClient"], response_model=UpgradeRequestReceived, status_code=201,

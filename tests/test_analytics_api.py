@@ -156,17 +156,35 @@ def test_plan_reports_limits_and_usage(http, seeded):
     db.set_client_plan(seeded.client_id, db.PLAN_FREE)
     body = http.get("/analytics/plan", headers=seeded.secret).json()
     assert (body["plan"], body["plan_name"]) == ("free", "Basic")
-    assert body["limits"]["monthly_order_limit"] == 50 and body["limits"]["analytics_detail"] is True
+    # Not a Shopify shop: the products set the plans apart, no order limit (db.channel_limits).
+    assert body["limits"]["monthly_order_limit"] is None and body["limits"]["analytics_detail"] is True
     assert body["limits"]["analytics_window_days"] == 30
     assert body["usage"]["product_count"] == 8 and body["usage"]["product_limit"] == 50
-    assert body["usage"]["order_limit"] == 50 and body["usage"]["order_count"] >= 0
+    assert body["usage"]["order_limit"] is None and body["usage"]["order_count"] >= 0
     assert body["usage"]["index_count"] == 1 and body["usage"]["index_limit"] == 1
     assert body["upgrade_url"] == db.UPGRADE_URL
     # Basic, Pro and Pro Max side by side, from the limits the API enforces.
     assert [p["plan"] for p in body["plans"]] == ["free", "pro", "pro_max"]
-    assert body["plans"][1]["monthly_order_limit"] == db.PLAN_LIMITS[db.PLAN_PRO]["monthly_order_limit"]
+    assert body["plans"][1]["product_limit"] == db.PLAN_LIMITS[db.PLAN_PRO]["product_limit"]
+    assert all(p["monthly_order_limit"] is None for p in body["plans"])
     assert body["workspace"]["id"] and body["workspace"]["name"] and body["workspace"]["created_at"]
     assert body["key"] == {"kind": "secret", "name": None, "hint": None, "scopes": [], "created_at": None}
+
+
+def test_a_shopify_shop_is_measured_by_its_orders_and_keeps_its_whole_catalog(http, seeded):
+    db.set_client_plan(seeded.client_id, db.PLAN_FREE)
+    db.link_platform_shop(seeded.client_id, "shopify", "channel-test.myshopify.com")
+    try:
+        body = http.get("/analytics/plan", headers=seeded.secret).json()
+        assert body["limits"]["monthly_order_limit"] == 50
+        assert body["usage"]["order_limit"] == 50 and body["usage"]["product_limit"] == db.EARLIER_PRODUCT_LIMIT
+        assert body["plans"][1]["monthly_order_limit"] == db.PLAN_LIMITS[db.PLAN_PRO]["monthly_order_limit"]
+        assert db.get_client_limits(seeded.client_id)["product_limit"] == db.EARLIER_PRODUCT_LIMIT
+    finally:
+        db.unlink_platform_shop(seeded.client_id, "shopify")
+    # Untied: back to the products, at once (the kept answer is dropped with the link).
+    assert db.get_client_limits(seeded.client_id)["product_limit"] == 50
+    assert db.get_client_limits(seeded.client_id)["monthly_order_limit"] is None
 
 
 def test_plan_names_the_developer_key_never_its_value(http, seeded):

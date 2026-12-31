@@ -1345,6 +1345,27 @@ def get_client_limits(client_id: int) -> dict[str, Optional[int]]:
     opened = hot_cache.get_or_load(("opened", client_id), lambda: _load_client_created_at(client_id))
     if limits["product_limit"] is not None and opened is not None and opened < PRODUCT_LIMITS_SINCE:
         limits["product_limit"] = max(limits["product_limit"], EARLIER_PRODUCT_LIMIT)
+    return channel_limits(limits, is_shopify_client(client_id))
+
+
+def is_shopify_client(client_id: int) -> bool:
+    """Whether the LIKYLY app for Shopify ties a shop to this workspace (kept, dropped when a link
+    changes: link_platform_shop / unlink_platform_shop)."""
+    return hot_cache.get_or_load(("shopify", client_id), lambda: get_platform_link(client_id, "shopify") is not None)
+
+
+def channel_limits(limits: dict[str, Optional[int]], shopify: bool) -> dict[str, Optional[int]]:
+    """A plan is not measured the same way on every channel (decided 2026-12-31). A shop tied by the
+    LIKYLY app for Shopify is measured by its orders a month, as the recommendation apps of the
+    Shopify App Store do (Wiser, LimeSpot, Rebuy: none caps the catalog), and keeps its whole catalog:
+    the app sends every order. Everywhere else (WordPress, PrestaShop, Magento, SDKs, API) LIKYLY only
+    sees the purchases the site chooses to send: the products set the plans apart, no order limit."""
+    limits = dict(limits)
+    if shopify:
+        if limits["product_limit"] is not None:
+            limits["product_limit"] = max(limits["product_limit"], EARLIER_PRODUCT_LIMIT)
+    else:
+        limits["monthly_order_limit"] = None
     return limits
 
 
@@ -1548,6 +1569,7 @@ def link_platform_shop(client_id: int, platform: str, external_id: str) -> dict:
         session.add(link)
         session.commit()
         api_keys_changed()
+        hot_cache.drop("shopify")  # the shop may have left another workspace
         return {"shop": link.external_id, "linked_at": link.linked_at}
 
 
@@ -1621,6 +1643,7 @@ def unlink_platform_shop(client_id: int, platform: str) -> bool:
         deleted = session.query(PlatformLinkModel).filter_by(client_id=client_id, platform=platform).delete()
         session.commit()
         api_keys_changed()
+        hot_cache.drop("shopify", client_id)
         return deleted > 0
 
 

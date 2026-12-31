@@ -180,7 +180,7 @@ def analytics_plan(client_id: int = Depends(require_scope(SCOPE)), api_key: Opti
         "limits": {"plan": plan, **db.get_client_limits(client_id)},
         "usage": usage_summary(client_id),
         "upgrade_url": db.UPGRADE_URL,
-        "plans": [{"plan": p, **db.get_plan_limits(p)} for p in offered],
+        "plans": [{"plan": p, **db.channel_limits(db.get_plan_limits(p), db.is_shopify_client(client_id))} for p in offered],
         "workspace": {"id": client["name"], "name": client.get("display_name") or client["name"], "created_at": client["created_at"]} if client else None,
         "key": (
             {"kind": "developer", "name": developer["name"], "hint": developer["key_hint"], "scopes": developer["scopes"], "created_at": developer["created_at"]}

@@ -106,8 +106,9 @@ def test_plan_comparison_lists_the_offers_but_not_the_internal_plan(http, me):
     plans = http.get("/clients/me/plans", headers=me["headers"]).json()
     assert [p["plan"] for p in plans] == ["free", "pro", "pro_max"]
     free, pro, pro_max = plans
-    assert (free["index_limit"], free["data_source_limit"], free["monthly_order_limit"], free["manual_sync_daily_limit"]) == (1, 1, 50, 1)
-    assert pro["index_limit"] > free["index_limit"] and pro["monthly_order_limit"] > free["monthly_order_limit"]
+    # Not a Shopify shop: no order limit, the products set the plans apart (db.channel_limits).
+    assert (free["index_limit"], free["data_source_limit"], free["monthly_order_limit"], free["manual_sync_daily_limit"]) == (1, 1, None, 1)
+    assert pro["index_limit"] > free["index_limit"] and pro["monthly_order_limit"] is None
     assert (free["product_limit"], pro["product_limit"], pro_max["product_limit"]) == (50, 2_000, 10_000)
     # One site per account on every offer, and a source per catalog.
     assert all(p["workspace_limit"] == 1 and p["data_source_limit"] == p["index_limit"] for p in plans)
