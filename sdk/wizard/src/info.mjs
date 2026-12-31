@@ -66,7 +66,9 @@ export async function readInfo({ dir, fetchImpl = fetch }) {
     if (bool) row.included = true;
     if (used && usage[used] !== undefined) row.used = usage[used];
     return row;
-  });
+  // A limit no plan has is left out: orders only count for a shop tied by the app for Shopify,
+  // the other channels are measured by products (the API sends no order limit for them).
+  }).filter((row) => row.included || Object.values(row.values).some((v) => v !== null));
   const report = {
     account: { email: local.account ?? null, console: local.console ?? "https://www.likyly.com" },
     // Never renamed: LIKYLY's name is its technical id ("li_..." or "Self-service client <uuid>").
